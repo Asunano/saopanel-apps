@@ -14,6 +14,11 @@ build: <build>
 runtime:
   kind: systemd
   user: mysql
+  # The database runs as mysql, but its Unix socket directory is group-owned by
+  # saopanel-db so the panel (saopanel) can administer it without a password.
+  # www-php is deliberately not a member: PHP sites and phpMyAdmin must connect
+  # with their own database credentials, never the panel's management session.
+  group: saopanel-db
   executable: sbin/mariadb
   test_args: ["--test-config"]
   runtime_directory: saopanel/mariadb

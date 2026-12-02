@@ -1,0 +1,27 @@
+name: package contracts
+
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'scripts/**'
+      - '.github/workflows/contracts.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'apps/**'
+      - 'scripts/**'
+      - '.github/workflows/contracts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: package contracts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: check package contracts
+        run: sh scripts/check-package-contracts.sh

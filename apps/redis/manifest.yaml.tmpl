@@ -1,0 +1,52 @@
+# Template for the published Redis manifest. It is rendered, never shipped:
+# `apps/redis/release.sh` fills every <…> from the tarballs it just built and
+# measured.
+#
+# Redis is a service app: the package carries its own musl loader, the server,
+# the client, and a wrapper that creates its data directory on first start.
+# AOF makes the key space survive a restart. The data directory is private to
+# redis; the panel reaches the server through a Unix socket in the shared
+# saopanel-db group.
+id: redis
+name: Redis
+version: <version>
+build: <build>
+runtime:
+  kind: systemd
+  user: redis
+  # The panel is a member of saopanel-db and dials the socket. www-php is not a
+  # member, so a site cannot use the panel's management socket without an
+  # explicit application credential.
+  group: saopanel-db
+  executable: sbin/redis
+  test_args: ["--test-config"]
+  runtime_directory: saopanel/redis
+  log_dir: /opt/saopanel/log/apps
+  data_dir: true
+summary: Redis 7 键值缓存服务（自带 rootfs，AOF 持久化，Unix socket 管理）
+homepage: https://github.com/<org>/saopanel-apps
+install:
+  type: tarball
+  artefacts:
+<artefacts>
+  # Mirrors list release directories, not files: the panel rewrites each one to
+  # this host's artefact name, so one entry serves both architectures.
+  mirrors:
+<mirrors>
+# What this package provides to the store. Redis is a cache/data service, not a
+# user/auth database; a future panel module can discover it by this capability.
+capabilities: [redis]
+# A declared port is probed with HTTP by the installer. Redis speaks its own
+# protocol, so the panel reaches it through the socket, not through a probe.
+services:
+  - unit: saopanel-redis
+    ports: []
+uninstall:
+  remove:
+    - "{prefix}"
+    - /etc/systemd/system/saopanel-redis.service
+  keep:
+    - /opt/saopanel/data/redis
+    - /opt/saopanel/www
+    - /opt/saopanel/state/site-conf
+    - /opt/saopanel/state/certs

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turn built MariaDB tarballs into a publishable manifest.
+# Turn built PostgreSQL tarballs into a publishable manifest.
 #
 #   APP_ORG=Asunano apps/postgresql/release.sh
 #   APP_ORG=Asunano apps/postgresql/release.sh --from-existing
@@ -70,7 +70,7 @@ if [ -z "$APP_VERSION" ]; then
 fi
 case "$APP_VERSION" in
 [0-9]*.[0-9]*) ;;
-*) echo "release.sh: expected a MariaDB version, got $APP_VERSION" >&2; exit 3 ;;
+*) echo "release.sh: expected a PostgreSQL version, got $APP_VERSION" >&2; exit 3 ;;
 esac
 
 for arch in $ARCHES; do

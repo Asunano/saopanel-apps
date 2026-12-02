@@ -21,7 +21,7 @@ install:
   # never shipped in the tarball.
   render:
     - from: conf/config.inc.php.tmpl
-      to: config.inc.php
+      to: payload/config.inc.php
       mode: "0640"
       secrets:
         blowfish_secret: 32

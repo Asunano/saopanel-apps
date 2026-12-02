@@ -112,11 +112,38 @@ cat >"$stage/sbin/mariadb" <<'WRAP'
 # then exec the server through the bundled loader. Arguments reach the server
 # unchanged, so the manifest's test_args can ask for --version.
 set -eu
+umask 007
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 DATA=${SAOPANEL_MARIADB_DATA:-/opt/saopanel/data/mariadb}
 RUN=${SAOPANEL_MARIADB_RUN:-/run/saopanel/mariadb}
 PORT=${SAOPANEL_MARIADB_PORT:-3306}
 export LD_LIBRARY_PATH="$ROOT/rootfs/lib:$ROOT/rootfs/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# The socket is the management credential. It is reachable by the database
+# account and by the panel's saopanel-db group only; www-php must never be a
+# member. The setgid bit makes the socket and pid file inherit that group even
+# though MariaDB creates them after this script has exec'd the server.
+prepare_runtime_dir() {
+	mkdir -p "$RUN"
+	# A container's entrypoint may already have handed the directory to
+	# mysql:saopanel-db before a process with that supplementary group exists.
+	# The owner can still chmod it; only a wrong group needs the privileged
+	# chgrp, and that requires the unit's group.
+	if [ "$(stat -c '%G' "$RUN" 2>/dev/null || true)" != "saopanel-db" ]; then
+		if ! chgrp saopanel-db "$RUN" 2>/dev/null; then
+			echo "mariadb: $RUN must be group-owned by saopanel-db; create the group and run the service as mysql:saopanel-db" >&2
+			exit 3
+		fi
+	fi
+	chmod 2770 "$RUN"
+}
+
+# The data directory is not shared with the panel: management goes through the
+# socket, never by reading the database files.
+prepare_data_dir() {
+	mkdir -p "$DATA"
+	chmod 0700 "$DATA"
+}
 
 case "${1:-}" in
 --version | -V)
@@ -124,21 +151,117 @@ case "${1:-}" in
 	;;
 --test-config)
 	# What ExecStartPre runs: the binaries load and the config parses, without
-	# touching the data directory.
+	# touching the data or runtime directories. The installer's config test
+	# drops to mysql but is not the unit, so it must not require the unit's
+	# supplementary group just to prove the binary works.
 	"$ROOT/rootfs/usr/bin/mariadbd" --version >/dev/null
-	mkdir -p "$RUN"
 	exit 0
 	;;
 esac
 
-mkdir -p "$DATA" "$RUN"
+prepare_data_dir
+prepare_runtime_dir
 if [ ! -d "$DATA/mysql" ]; then
 	echo "mariadb: initialising $DATA" >&2
+	# --auth-root-socket-user=mysql creates a *separate* mysql@localhost
+	# account. It does not rebind root@localhost: MariaDB's unix_socket plugin
+	# compares the DB account name with the OS account name, with no alias map.
 	sh "$ROOT/rootfs/usr/bin/mariadb-install-db" \
 		--basedir="$ROOT/rootfs/usr" --datadir="$DATA" \
-		--auth-root-authentication-method=normal --skip-test-db >&2
+		--auth-root-authentication-method=socket \
+		--auth-root-socket-user=mysql --skip-test-db >&2
 fi
 
+# The server executes this file during startup, before it accepts connections.
+# It is idempotent: an upgrade or restart reasserts the same socket-only
+# accounts instead of depending on the state of the previous data directory.
+# It lives in the private data directory, not the group-shared run directory,
+# so the panel's group can dial the socket but cannot rewrite startup SQL.
+# There is deliberately no password here; peer credentials are the credential.
+#
+# These are three independent account-name/OS-user bindings:
+#   root@localhost      -> OS root only
+#   mysql@localhost     -> OS mysql only (root-equivalent for the service account)
+#   saopanel@localhost  -> OS saopanel only (panel management)
+init_sql="$DATA/saopanel-init.sql"
+cat >"$init_sql" <<'SQL'
+CREATE USER IF NOT EXISTS 'saopanel'@'localhost' IDENTIFIED VIA unix_socket;
+ALTER USER 'saopanel'@'localhost' IDENTIFIED VIA unix_socket;
+GRANT ALL PRIVILEGES ON *.* TO 'saopanel'@'localhost' WITH GRANT OPTION;
+CREATE USER IF NOT EXISTS 'mysql'@'localhost' IDENTIFIED VIA unix_socket;
+ALTER USER 'mysql'@'localhost' IDENTIFIED VIA unix_socket;
+GRANT ALL PRIVILEGES ON *.* TO 'mysql'@'localhost' WITH GRANT OPTION;
+ALTER USER 'root'@'localhost' IDENTIFIED VIA unix_socket;
+DROP USER IF EXISTS 'root'@'127.0.0.1';
+DROP USER IF EXISTS 'root'@'::1';
+DROP USER IF EXISTS 'root'@'%';
+DROP USER IF EXISTS 'saopanel'@'127.0.0.1';
+DROP USER IF EXISTS 'saopanel'@'::1';
+DROP USER IF EXISTS 'saopanel'@'%';
+DROP USER IF EXISTS 'mysql'@'127.0.0.1';
+DROP USER IF EXISTS 'mysql'@'::1';
+DROP USER IF EXISTS 'mysql'@'%';
+SQL
+chmod 0600 "$init_sql"
+
+# A stale pid is not proof of a live server: a container restart can reuse the
+# number for an unrelated process. Only a process whose command line names this
+# package's mariadbd may block the start.
+mariadbd_belongs_here() {
+	pid=$1
+	[ -n "$pid" ] || return 1
+	[ -r "/proc/$pid/cmdline" ] || return 1
+	cmdline=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)
+	case "$cmdline" in
+	*"$ROOT/rootfs/usr/bin/mariadbd"* | *"$ROOT/rootfs/usr/libexec-mariadb/mariadbd"*)
+		return 0
+		;;
+	esac
+	return 1
+}
+
+# A crashed previous run can leave its socket behind. Refuse to start over a
+# live server, and remove only stale runtime files before binding a new one.
+if [ -f "$RUN/mysqld.pid" ]; then
+	old_pid=$(cat "$RUN/mysqld.pid" 2>/dev/null || true)
+	if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null &&
+		mariadbd_belongs_here "$old_pid"; then
+		echo "mariadb: another server is already running (pid $old_pid)" >&2
+		exit 3
+	fi
+	rm -f "$RUN/mysqld.pid"
+fi
+rm -f "$RUN/mysqld.sock" "$RUN/mysqld.sock.lock"
+
+# MariaDB creates the Unix socket with mode 0777 and a zero umask, on purpose.
+# The setgid directory already keeps www-php out, and this helper narrows the
+# socket file itself as soon as the server binds it. It must not replace the
+# foreground server: systemd's MAINPID stays mariadbd. It stays alive for the
+# server's lifetime because a child that exits while mariadbd runs would be a
+# zombie in a process that does not reap unknown children.
+server_pid=$$
+(
+	i=0
+	while [ ! -S "$RUN/mysqld.sock" ]; do
+		i=$((i + 1))
+		if ! kill -0 "$server_pid" 2>/dev/null; then
+			exit 0
+		fi
+		if [ "$i" -gt 900 ]; then
+			exit 0
+		fi
+		sleep 1
+	done
+	chgrp saopanel-db "$RUN/mysqld.sock" 2>/dev/null || true
+	chmod 0770 "$RUN/mysqld.sock"
+	while kill -0 "$server_pid" 2>/dev/null; do
+		sleep 5
+	done
+) &
+
+# Alpine's /etc/my.cnf.d/mariadb-server.cnf ships skip-networking. A bind
+# address alone does not re-enable the listener, so the command line must turn
+# networking back on explicitly.
 exec "$ROOT/rootfs/usr/bin/mariadbd" \
 	--datadir="$DATA" \
 	--basedir="$ROOT/rootfs/usr" \
@@ -146,11 +269,13 @@ exec "$ROOT/rootfs/usr/bin/mariadbd" \
 	--lc-messages-dir="$ROOT/rootfs/usr/share/mariadb" \
 	--socket="$RUN/mysqld.sock" \
 	--pid-file="$RUN/mysqld.pid" \
+	--skip-networking=0 \
 	--port="$PORT" \
 	--bind-address=127.0.0.1 \
 	--skip-name-resolve \
 	--character-set-server=utf8mb4 \
 	--collation-server=utf8mb4_general_ci \
+	--init-file="$init_sql" \
 	"$@"
 WRAP
 sed -i "s|MUSL_NAME|$MUSL|" "$stage/sbin/mariadb"
@@ -169,6 +294,26 @@ chmod -R a+rX "$stage"
 
 addgroup -S mysql 2>/dev/null || true
 adduser -S -D -H -G mysql mysql 2>/dev/null || true
+# The build host has to model the unit's group contract: mysql owns the data
+# directory, saopanel reaches only the socket through saopanel-db, and www-php
+# is deliberately outside that group.
+addgroup -S saopanel-db 2>/dev/null || true
+addgroup -S www-php 2>/dev/null || true
+adduser -S -D -H -G saopanel-db saopanel 2>/dev/null || true
+adduser -S -D -H -G www-php www-php 2>/dev/null || true
+addgroup mysql saopanel-db 2>/dev/null || true
+su mysql -s /bin/sh -c 'id -nG' | tr ' ' '\n' | grep -qx saopanel-db || {
+	echo "build.sh: the mysql smoke account did not receive supplementary group saopanel-db" >&2
+	exit 3
+}
+su saopanel -s /bin/sh -c 'id -nG' | tr ' ' '\n' | grep -qx saopanel-db || {
+	echo "build.sh: the saopanel smoke account is not in saopanel-db" >&2
+	exit 3
+}
+if su www-php -s /bin/sh -c 'id -nG' | tr ' ' '\n' | grep -qx saopanel-db; then
+	echo "build.sh: www-php must not be a member of saopanel-db" >&2
+	exit 3
+fi
 # The smoke test starts the server as its runtime account. Under qemu the
 # database bootstrap is emulated instruction by instruction and a MariaDB
 # install-db run can take longer than the job allows, so a cross-arch build may
@@ -179,7 +324,9 @@ if [ "${SKIP_SMOKE:-0}" = "1" ]; then
 else
 smoke="$work/smoke"
 mkdir -p "$smoke/data" "$smoke/run"
-chown -R mysql:mysql "$smoke"
+chmod 0755 "$smoke"
+chmod 0700 "$smoke/data"
+chown mysql:mysql "$smoke/data" "$smoke/run"
 sock="$smoke/run/mysqld.sock"
 
 # wait_for_socket blocks until the socket exists, the server dies, or 900s pass.
@@ -212,7 +359,157 @@ su mysql -s /bin/sh -c "SAOPANEL_MARIADB_DATA=$smoke/data SAOPANEL_MARIADB_RUN=$
 su mysql -s /bin/sh -c "SAOPANEL_MARIADB_DATA=$smoke/data SAOPANEL_MARIADB_RUN=$smoke/run SAOPANEL_MARIADB_PORT=33061 '$stage/sbin/mariadb'" >"$work/server.log" 2>&1 &
 server=$!
 wait_for_socket "$sock" "$server" "$work/server.log"
+
+# The setgid socket directory is what keeps mysql as the owner and lets the
+# panel group read the socket without opening it to www-php.
+run_meta=$(stat -c '%a %G' "$smoke/run")
+[ "$run_meta" = "2770 saopanel-db" ] || {
+	echo "build.sh: MariaDB runtime directory is '$run_meta', want '2770 saopanel-db'" >&2
+	exit 3
+}
+# The wrapper's background permission fixer runs after the server binds, so the
+# smoke test waits for the narrowed mode rather than racing it.
+i=0
+while [ "$(stat -c '%a' "$sock" 2>/dev/null || true)" != "770" ]; do
+	i=$((i + 1))
+	if [ "$i" -gt 10 ]; then
+		break
+	fi
+	sleep 1
+done
+sock_meta=$(stat -c '%a %G' "$sock")
+[ "$sock_meta" = "770 saopanel-db" ] || {
+	echo "build.sh: MariaDB socket is '$sock_meta', want '770 saopanel-db'" >&2
+	exit 3
+}
+data_mode=$(stat -c '%a' "$smoke/data")
+[ "$data_mode" = "700" ] || {
+	echo "build.sh: MariaDB data directory is mode $data_mode, want 700" >&2
+	exit 3
+}
+
+# root remains a socket-only account, usable by the host root process; the
+# MariaDB unix_socket plugin has no account-to-OS-user mapping, so the
+# root-equivalent account for the mysql service account is mysql@localhost.
+# The build script itself runs as root, so this direct invocation proves the
+# root@localhost/OS-root boundary. The tests below prove OS mysql and OS
+# saopanel cannot cross into that account.
 "$stage/rootfs/usr/bin/mariadb" --socket="$sock" -uroot -e 'SELECT 1' >/dev/null
+su mysql -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' --socket='$sock' -umysql -e 'CREATE DATABASE mysql_smoke; DROP DATABASE mysql_smoke;'" >/dev/null
+
+# The managed accounts must be socket-authenticated and must not exist on any
+# network host.
+cat >"$work/mariadb-admin-check.sql" <<'SQL'
+SELECT CONCAT('saopanel=', plugin) FROM mysql.user WHERE User = 'saopanel' AND Host = 'localhost';
+SELECT CONCAT('root=', plugin) FROM mysql.user WHERE User = 'root' AND Host = 'localhost';
+SELECT CONCAT('mysql=', plugin) FROM mysql.user WHERE User = 'mysql' AND Host = 'localhost';
+SELECT CONCAT('network=', COUNT(*)) FROM mysql.user WHERE User IN ('root', 'saopanel', 'mysql') AND Host <> 'localhost';
+SQL
+i=0
+while :; do
+	admin_out=$(su mysql -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' --socket='$sock' -umysql -N -B < '$work/mariadb-admin-check.sql'" 2>/dev/null || true)
+	saopanel_plugin=$(printf '%s\n' "$admin_out" | sed -n 's/^saopanel=//p')
+	root_plugin=$(printf '%s\n' "$admin_out" | sed -n 's/^root=//p')
+	mysql_plugin=$(printf '%s\n' "$admin_out" | sed -n 's/^mysql=//p')
+	network_accounts=$(printf '%s\n' "$admin_out" | sed -n 's/^network=//p')
+	if [ "$saopanel_plugin" = "unix_socket" ] &&
+		[ "$root_plugin" = "unix_socket" ] &&
+		[ "$mysql_plugin" = "unix_socket" ] &&
+		[ "$network_accounts" = "0" ]; then
+		break
+	fi
+	i=$((i + 1))
+	if [ "$i" -gt 30 ]; then
+		break
+	fi
+	sleep 1
+done
+[ "$saopanel_plugin" = "unix_socket" ] || {
+	echo "build.sh: saopanel MariaDB account uses '$saopanel_plugin', want unix_socket" >&2
+	exit 3
+}
+[ "$root_plugin" = "unix_socket" ] || {
+	echo "build.sh: root@localhost uses '$root_plugin', want unix_socket" >&2
+	exit 3
+}
+[ "$mysql_plugin" = "unix_socket" ] || {
+	echo "build.sh: mysql@localhost uses '$mysql_plugin', want unix_socket" >&2
+	exit 3
+}
+[ "$network_accounts" = "0" ] || {
+	echo "build.sh: MariaDB still has $network_accounts network root/saopanel/mysql account(s)" >&2
+	exit 3
+}
+
+if "$stage/rootfs/usr/bin/mariadb" --socket="$sock" -umysql -e 'SELECT 1' >/dev/null 2>&1; then
+	echo "build.sh: OS user root can log in as MariaDB mysql" >&2
+	exit 3
+fi
+su saopanel -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' --socket='$sock' -usaopanel -e 'CREATE DATABASE saopanel_smoke; DROP DATABASE saopanel_smoke;'" >/dev/null
+
+if su saopanel -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' --socket='$sock' -uroot -e 'SELECT 1'" >/dev/null 2>&1; then
+	echo "build.sh: OS user saopanel can log in as MariaDB root" >&2
+	exit 3
+fi
+if su mysql -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' --socket='$sock' -uroot -e 'SELECT 1'" >/dev/null 2>&1; then
+	echo "build.sh: OS user mysql can log in as MariaDB root instead of mysql@localhost" >&2
+	exit 3
+fi
+if su saopanel -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' --socket='$sock' -umysql -e 'SELECT 1'" >/dev/null 2>&1; then
+	echo "build.sh: OS user saopanel can log in as MariaDB mysql" >&2
+	exit 3
+fi
+if su www-php -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' --socket='$sock' -usaopanel -e 'SELECT 1'" >/dev/null 2>&1; then
+	echo "build.sh: www-php can reach the MariaDB management socket" >&2
+	exit 3
+fi
+
+# Prove the TCP listener is reachable, then prove root is not an empty-password
+# network account and saopanel is not accepted over TCP either. The socket and
+# TCP listeners need not become ready in the same instant. A server-side
+# refusal (1045 access denied, 1130 host not allowed, etc.) proves the listener
+# is up; a transport-level failure does not.
+i=0
+while :; do
+	tcp_probe=$(su www-php -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' -h127.0.0.1 -P33061 -uno_such_user -e 'SELECT 1'" 2>&1 || true)
+	# Server-side refusals must stay before the transport-failure patterns:
+	# the client can prefix a TLS handshake error with ERROR 2002 even when the
+	# server actually refused with 1130.
+	case "$tcp_probe" in
+	*"Access denied"* | *"is not allowed to connect"* | *"1130"* | *"ERROR 1045"* | *"ERROR 1129"* | *"ERROR 1040"*)
+		break
+		;;
+	*"Can't connect"* | *"ERROR 2002"* | *"ERROR 2003"* | *"Connection refused"*)
+		# Listener not ready yet; never treat this as proof of reachability.
+		:
+		;;
+	esac
+	if ! kill -0 "$server" 2>/dev/null; then
+		echo "build.sh: the bundled server exited before the TCP listener was ready:" >&2
+		cat "$work/server.log" >&2
+		exit 3
+	fi
+	i=$((i + 1))
+	if [ "$i" -gt 30 ]; then
+		echo "build.sh: MariaDB TCP listener is not reachable for the network-auth check" >&2
+		printf '%s\n' "$tcp_probe" >&2
+		echo "build.sh: server log follows:" >&2
+		cat "$work/server.log" >&2
+		exit 3
+	fi
+	sleep 1
+done
+if su www-php -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' -h127.0.0.1 -P33061 -uroot -e 'SELECT 1'" >/dev/null 2>&1; then
+	echo "build.sh: MariaDB root logs in over TCP without a password" >&2
+	exit 3
+fi
+for user in root saopanel mysql; do
+	if su www-php -s /bin/sh -c "'$stage/rootfs/usr/bin/mariadb' -h127.0.0.1 -P33061 -u$user -e 'SELECT 1'" >/dev/null 2>&1; then
+		echo "build.sh: MariaDB $user logs in over TCP instead of requiring the Unix socket" >&2
+		exit 3
+	fi
+done
+
 kill "$server" 2>/dev/null || true
 wait "$server" 2>/dev/null || true
 fi

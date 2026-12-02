@@ -14,6 +14,17 @@ permissions:
   contents: write
 
 jobs:
+  contracts:
+    name: package contracts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # This check runs outside Docker: a broken manifest contract must be
+      # visible even when the build toolchain image cannot be pulled.
+      - name: check package contracts
+        run: sh scripts/check-package-contracts.sh
+
   build:
     strategy:
       fail-fast: false
@@ -72,7 +83,7 @@ jobs:
           path: dist/*
 
   release:
-    needs: build
+    needs: [build, contracts]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

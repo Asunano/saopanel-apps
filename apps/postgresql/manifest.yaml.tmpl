@@ -5,7 +5,7 @@
 # PostgreSQL ships as a service, not as files: the package carries its own musl
 # loader, the server, and a wrapper that initialises the data directory on first
 # start. `data_dir: true` is what asks the installer for <root>/data/postgresql,
-# owned by the `postgres` account — postgresqld refuses to run as root, and the panel's
+# owned by the `postgres` account — PostgreSQL refuses to run as root, and the panel's
 # own account must not own a database server.
 id: postgresql
 name: PostgreSQL
@@ -13,8 +13,12 @@ version: <version>
 build: <build>
 runtime:
   kind: systemd
-  user: mysql
-  executable: sbin/postgresql
+  user: postgres
+  # Peer authentication makes the socket itself the management credential. The
+  # panel runs as saopanel and is the only non-database account in this group;
+  # www-php is not a member and therefore cannot open a peer session.
+  group: saopanel-db
+  executable: sbin/postgres
   test_args: ["--test-config"]
   runtime_directory: saopanel/postgresql
   log_dir: /opt/saopanel/log/apps
@@ -29,12 +33,13 @@ install:
   # this host's artefact name, so one entry serves both architectures.
   mirrors:
 <mirrors>
-# What this package provides to the store: phpMyAdmin's requires: [mysql]
-# matches either a PostgreSQL or a MySQL server.
-capabilities: [mysql, postgresql]
+# What this package provides to the store: PostgreSQL only. phpMyAdmin requires
+# mysql, and advertising mysql here would let the store install phpMyAdmin
+# against a server it cannot manage.
+capabilities: [postgresql]
 # No ports in the manifest: the installer probes a declared port with an HTTP
-# request, and a database answers its own protocol. The panel reaches it through
-# a registered database source, not through a probe.
+# request, and a database answers its own protocol. The panel registers the
+# DatabaseServer instead of probing it.
 services:
   - unit: saopanel-postgresql
     ports: []
