@@ -285,7 +285,11 @@ run_step "nginx make" "$work/log/nginx.log" make -j"$(nproc)"
 run_step "nginx install" "$work/log/nginx.log" make install DESTDIR="$work/root"
 
 stage="$work/stage"
-mkdir -p "$stage/sbin" "$stage/conf"
+# run/ and tmp/ are not decoration: the managed config writes run/nginx.pid and
+# the five temp paths relative to -p, and nginx opens the pid file during `-t`.
+# On a fresh install nothing else creates them — the first gate to try found
+# exactly that, and every published build before sao-r6 had the same gap.
+mkdir -p "$stage/sbin" "$stage/conf" "$stage/run" "$stage/tmp"
 cp "$work/root/apps/nginx/sbin/nginx" "$stage/sbin/nginx"
 cp /w/apps/nginx/mime.types "$stage/conf/mime.types"
 cp conf/fastcgi_params "$stage/conf/fastcgi_params"
@@ -393,7 +397,8 @@ printf '%s\n' "$built_version" >"/w/dist/nginx-version-${ARCH}.txt"
 
 name="nginx-${VERSION}-${BUILD}-linux-${ARCH}.tar.gz"
 tar -C "$stage" -czf "/w/dist/$name" --owner=0 --group=0 --numeric-owner \
-	sbin/nginx conf/nginx.conf conf/mime.types conf/fastcgi_params test.conf manifest.json
+	sbin/nginx conf/nginx.conf conf/mime.types conf/fastcgi_params test.conf \
+	run tmp manifest.json
 # One line per architecture: a local run builds both in the same directory and
 # must end up with a checksum file that covers both.
 (cd /w/dist && { grep -v "  ${name}\$" SHA256SUMS 2>/dev/null || true; sha256sum "$name"; } >SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)

@@ -896,5 +896,16 @@ for build in apps/*/build.sh; do
 done
 
 
+# nginx's managed config writes its pid and the five temp paths inside the
+# prefix. A tarball without those directories installs and then fails its own
+# config test, which is exactly what the install gate found.
+assert_contains 'nginx ships the directories its config writes into' \
+	apps/nginx/build.sh 'run tmp manifest.json'
+assert_contains 'nginx creates them in the staged tree' \
+	apps/nginx/build.sh '"$stage/run" "$stage/tmp"'
+assert_contains 'openresty ships the same directories' \
+	apps/openresty/build.sh 'sbin rootfs conf test.conf run tmp manifest.json'
+
+
 printf '\n%d checks, %d failed\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]
