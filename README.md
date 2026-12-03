@@ -11,6 +11,8 @@ service itself.
 | id | kind | what the package carries | runtime account |
 | --- | --- | --- | --- |
 | `nginx` | service | nginx compiled static (own zlib + OpenSSL) | `saopanel`, `CAP_NET_BIND_SERVICE` |
+| `openresty` | service | OpenResty (nginx + LuaJIT) on an Alpine rootfs | `saopanel`, `CAP_NET_BIND_SERVICE` |
+| `node24` | runtime | Node.js 24 + npm on an Alpine rootfs | `www-node` |
 | `php-fpm` | service | PHP 8.3 FPM on an Alpine rootfs + musl loader wrapper | `www-php` |
 | `php84-fpm` | service | PHP 8.4 FPM, same shape | `www-php` |
 | `php85-fpm` | service | PHP 8.5 FPM, same shape, **no opcache** | `www-php` |
@@ -45,6 +47,28 @@ Two consequences worth knowing:
   `unix:/run/saopanel/php/php-fpm83.sock` and its manifest requires
   `php83_fpm`. Installing phpMyAdmin installs PHP 8.3, whatever other series
   are present.
+
+### Runtime packages and the web server
+
+`node24` is the first package here that is not a service: a Node site is a
+process the panel starts, so the package ships the interpreter, npm/npx and the
+socket directory the process listens on, and its manifest has **no unit**
+(`services: []`). The version is part of the id for the same reason the PHP
+series are: one prefix per id, so Node 26 will be `node26`, not a second version
+of `node24`.
+
+`openresty` advertises `web-server` like nginx does, so either satisfies
+phpMyAdmin's requirement — but the two cannot be installed on the same host,
+because both bind 80 and 443. Which one a machine gets is the store's decision;
+no manifest can express "not together with nginx".
+
+OpenResty also needed the most packaging care of anything here: Alpine's binary
+is built for a system install, with the error log at `/var/log/nginx`, the user
+`nginx`, and `lua_package_path` pointing at absolute `/usr/lib/nginx/...` paths.
+The package passes `-e` and (as root) `-g 'user saopanel;'` in the wrapper, sets
+the Lua path and the five temp paths relative to `-p` in the managed config, and
+its build answers a real Lua request through the bundled lualib before it
+publishes — a config test alone would not have caught a missing `resty.core`.
 
 ### FTP
 
@@ -204,6 +228,9 @@ tarball is never bytes that were never executed.
 
     nginx        sbin/nginx conf/nginx.conf conf/mime.types conf/fastcgi_params
                  test.conf manifest.json
+    openresty    sbin/openresty conf/nginx.conf conf/mime.types conf/fastcgi_params
+                 test.conf rootfs/ manifest.json
+    node24       sbin/node sbin/npm sbin/npx rootfs/ manifest.json
     php*-fpm     sbin/php-fpm rootfs/ etc/php<series>/ manifest.json
     mariadb      sbin/mariadb rootfs/ manifest.json
     postgresql   sbin/postgres sbin/psql sbin/pg_dump sbin/pg_restore

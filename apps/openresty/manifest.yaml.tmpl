@@ -1,0 +1,43 @@
+# Template for the published OpenResty manifest. It is rendered, never shipped:
+# `apps/openresty/release.sh` fills every <…> from the tarballs it built.
+#
+# OpenResty is nginx plus LuaJIT. It advertises `web-server` like the nginx
+# package does, so phpMyAdmin's `requires: [web-server, php83_fpm, mysql]` can
+# be satisfied by either — but the two cannot run on the same host: both bind 80
+# and 443. The panel's store is the place that decides which one a machine gets;
+# nothing in this package can express "not with nginx".
+id: openresty
+name: OpenResty
+version: <version>
+build: <build>
+runtime:
+  kind: systemd
+  executable: sbin/openresty
+  args: ["-c", "{prefix}/conf/nginx.conf", "-p", "{prefix}"]
+  test_args: ["-t", "-c", "{prefix}/conf/nginx.conf", "-p", "{prefix}"]
+  reload_signal: HUP
+  capabilities: [net_bind_service]
+summary: 基于 nginx + LuaJIT 的 Web 服务器，面板托管配置与站点
+homepage: https://github.com/<org>/saopanel-apps
+install:
+  type: tarball
+  artefacts:
+<artefacts>
+  # Mirrors list release directories, not files: the panel rewrites each one to
+  # this host's artefact name, so one entry serves both architectures.
+  mirrors:
+<mirrors>
+# Same capability story as nginx, plus lua: a package that needs to run Lua in
+# the server (or a site template that does) can require it.
+capabilities: [web-server, http_ssl, http_v2, realip, stub_status, gzip_static, stream, lua]
+services:
+  - unit: saopanel-openresty
+    ports: [80, 443]
+uninstall:
+  remove:
+    - "{prefix}"
+    - /etc/systemd/system/saopanel-openresty.service
+  keep:
+    - /opt/saopanel/state/site-conf
+    - /opt/saopanel/www
+    - /opt/saopanel/state/certs

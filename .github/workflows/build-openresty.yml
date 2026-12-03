@@ -1,0 +1,28 @@
+name: build-openresty
+
+# The tag trigger and the inputs. The build itself — both architectures,
+# the contracts check, the release and its mirror — is build-package.yml.
+on:
+  push:
+    tags: ['openresty-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    uses: ./.github/workflows/build-package.yml
+    with:
+      app: openresty
+      verify: |
+        for f in ./*-linux-*.tar.gz; do
+          for member in sbin/openresty conf/nginx.conf conf/mime.types conf/fastcgi_params \
+            test.conf rootfs/usr/sbin/nginx manifest.json; do
+            tar -tzf "$f" | grep -qx "$member" || { echo "$f has no $member" >&2; exit 1; }
+          done
+        done
+      manifest_check: |
+        grep -q 'capabilities: \[web-server, http_ssl, http_v2, realip, stub_status, gzip_static, stream, lua\]' "dist/apps/openresty.yaml"
+        grep -q 'unit: saopanel-openresty' "dist/apps/openresty.yaml"
+    secrets: inherit

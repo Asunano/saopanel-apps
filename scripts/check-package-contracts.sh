@@ -647,7 +647,7 @@ for dir in apps/*/; do
 	assert_absent "$app workflow carries no release loop of its own" "$wf" \
 		'for f in dist/'
 done
-[ "$wiring_packages" -ge 10 ] || fail "expected at least 10 wired packages, found $wiring_packages"
+[ "$wiring_packages" -ge 12 ] || fail "expected at least 12 wired packages, found $wiring_packages"
 
 # The shared body is the only place that talks to the release: it must run the
 # contract check, render from the tarballs it built, publish only on a tag, and
@@ -745,6 +745,46 @@ for build in apps/*/build.sh apps/lib/php-fpm-build.sh; do
 	assert_contains "$app points the bundled loader at its own libraries" \
 		"$build" 'LD_LIBRARY_PATH='
 done
+
+# OpenResty ships the same binary Alpine does, which assumes a system install:
+# the compiled error log, user and Lua paths are all absolute. The package has to
+# undo each of those in the wrapper or the managed config, or a config test fails
+# as root and every Lua request fails at runtime.
+or_build=apps/openresty/build.sh
+assert_contains 'openresty points the error log at the panel' "$or_build" \
+	'-e "${SAOPANEL_OPENRESTY_ERROR_LOG'
+assert_contains 'openresty overrides the compiled user for root runs' "$or_build" \
+	'user saopanel;'
+assert_contains 'openresty resolves lua from the package prefix' "$or_build" \
+	"lua_package_path 'rootfs/usr/lib/nginx/lualib"
+assert_contains 'openresty keeps its temp paths inside the prefix' "$or_build" \
+	'client_body_temp_path tmp/client_body'
+assert_contains 'openresty proves a lua request before publishing' "$or_build" \
+	'lua-ok core=true'
+assert_contains 'openresty advertises web-server' \
+	apps/openresty/manifest.yaml.tmpl 'capabilities: [web-server'
+assert_contains 'openresty advertises lua' \
+	apps/openresty/manifest.yaml.tmpl 'stream, lua]'
+if grep -q '^  user:' apps/openresty/manifest.yaml.tmpl; then
+	fail 'openresty must run as the panel account, not name its own user'
+else
+	pass 'openresty runs as the panel account (no runtime.user)'
+fi
+
+# Node is a runtime, not a daemon: no unit of its own, and npm has to run
+# through the bundled interpreter because its shebang is /usr/bin/env node.
+node_build=apps/node24/build.sh
+assert_contains 'node24 ships npm through the bundled interpreter' "$node_build" \
+	'npm-cli.js'
+assert_contains 'node24 refuses a missing npm tree' "$node_build" \
+	'the bundled npm tree is missing'
+assert_contains 'node24 proves an ES module runs' "$node_build" 'app.mjs'
+assert_contains 'node24 advertises its series' \
+	apps/node24/manifest.yaml.tmpl 'capabilities: [node24_runtime, node24_npm]'
+assert_contains 'node24 starts nothing on install' \
+	apps/node24/manifest.yaml.tmpl 'services: []'
+assert_contains 'node24 names the account site processes run as' \
+	apps/node24/manifest.yaml.tmpl 'user: www-node'
 
 # Pure-FTPd: virtual accounts, no anonymous login, chrooted sessions, and a
 # passive range the panel has to open. The daemon is the one root service here,
