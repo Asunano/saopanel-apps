@@ -17,7 +17,7 @@
 set -eu
 
 APP_ID=pure-ftpd
-BUILD=${BUILD:-sao-r1}
+BUILD=${BUILD:-sao-r2}
 ARCH=${TARGETARCH:-$(uname -m)}
 ALPINE_IMAGE=${ALPINE_IMAGE:-alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf}
 
@@ -54,13 +54,19 @@ done
 # pure-ftpd has no --version flag: `-v` is rejected as an unknown option, and
 # the version is only printed in the startup banner. It is read from the package
 # database instead, which is the same number apk installed.
-VERSION=$(apk info -v pure-ftpd 2>/dev/null | head -1 |
-	sed -n 's/^pure-ftpd-\([0-9][0-9.]*\)-r[0-9]*$/\1/p')
+VERSION=$(awk -v pkg=pure-ftpd '
+	/^P:/ { name = substr($0, 3) }
+	/^V:/ { ver = substr($0, 3) }
+	/^$/  { if (name == pkg) { print ver; exit } }
+' /lib/apk/db/installed 2>/dev/null)
+# The database carries the packaging revision (1.0.54-r0); the package version is
+# what upstream released, and the artefact name already has its own -sao-rN.
+VERSION=${VERSION%-r*}
 case "$VERSION" in
 [0-9]*.[0-9]*) ;;
 *)
 	echo "build.sh: cannot read the pure-ftpd version (got '$VERSION')" >&2
-	apk info -v pure-ftpd >&2 || true
+	apk list --installed pure-ftpd >&2 || true
 	exit 3
 	;;
 esac

@@ -20,7 +20,7 @@
 set -eu
 
 APP_ID=openresty
-BUILD=${BUILD:-sao-r1}
+BUILD=${BUILD:-sao-r2}
 ARCH=${TARGETARCH:-$(uname -m)}
 ALPINE_IMAGE=${ALPINE_IMAGE:-alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf}
 
@@ -197,7 +197,7 @@ SYSTEMD="/opt/saopanel/log/apps"
 
 case "${1:-}" in
 --version | -v)
-	exec "$ROOT/rootfs/usr/bin/MUSL_LOADER" "$ROOT/rootfs/usr/sbin/nginx" -v
+	exec "$ROOT/rootfs/lib/MUSL_LOADER" "$ROOT/rootfs/usr/sbin/nginx" -v
 	;;
 esac
 
@@ -212,7 +212,7 @@ if [ "$(id -u)" = "0" ]; then
 	esac
 fi
 
-exec "$ROOT/rootfs/usr/bin/MUSL_LOADER" "$ROOT/rootfs/usr/sbin/nginx" "$@"
+exec "$ROOT/rootfs/lib/MUSL_LOADER" "$ROOT/rootfs/usr/sbin/nginx" "$@"
 WRAP
 sed -i "s|MUSL_LOADER|$MUSL|g" "$stage/sbin/openresty"
 chmod 0755 "$stage/sbin/openresty"
