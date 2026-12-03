@@ -1,0 +1,26 @@
+name: build-nginx
+
+# The tag trigger and the inputs. The build itself — both architectures,
+# the contracts check, the release and its mirror — is build-package.yml.
+on:
+  push:
+    tags: ['nginx-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    uses: ./.github/workflows/build-package.yml
+    with:
+      app: nginx
+      extra_release_files: dist/nginx-V-*.txt
+      verify: |
+        for f in ./*-linux-*.tar.gz; do
+          for member in sbin/nginx conf/nginx.conf conf/mime.types conf/fastcgi_params test.conf manifest.json; do
+            tar -tzf "$f" | grep -qx "$member" || { echo "$f has no $member" >&2; exit 1; }
+          done
+        done
+        cat ./*-V-*.txt
+    secrets: inherit

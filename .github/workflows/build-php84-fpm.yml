@@ -1,0 +1,27 @@
+name: build-php84-fpm
+
+# The tag trigger and the inputs. The build itself — both architectures,
+# the contracts check, the release and its mirror — is build-package.yml.
+on:
+  push:
+    tags: ['php84-fpm-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    uses: ./.github/workflows/build-package.yml
+    with:
+      app: php84-fpm
+      verify: |
+        for f in ./*-linux-*.tar.gz; do
+          for member in sbin/php-fpm etc/php84/php-fpm.conf rootfs/usr/sbin/php-fpm84 manifest.json; do
+            tar -tzf "$f" | grep -qx "$member" || { echo "$f has no $member" >&2; exit 1; }
+          done
+        done
+      manifest_check: |
+        grep -q 'runtime_directory: saopanel/php' "dist/apps/php84-fpm.yaml"
+        grep -q 'php84_opcache' "dist/apps/php84-fpm.yaml"
+    secrets: inherit

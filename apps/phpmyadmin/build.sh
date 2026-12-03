@@ -31,11 +31,15 @@ base="https://files.phpmyadmin.net/phpMyAdmin/${VERSION}"
 name="phpMyAdmin-${VERSION}-all-languages"
 
 echo ">> phpMyAdmin ${VERSION}, ${ARCH}"
-curl -fsSL --retry 3 -o "$archive" "$base/${name}.tar.gz"
+# --retry 3 alone does not cover a connection reset mid-body, and a 13MB payload
+# off a CDN edge is where that happens. --retry-all-errors makes the transfer
+# survive it; the checksum below is still what decides whether the bytes are
+# accepted, so this changes how long a flaky edge takes, not what is shipped.
+curl -fsSL --retry 3 --retry-all-errors -o "$archive" "$base/${name}.tar.gz"
 if [ -n "${PHPMYADMIN_SHA256:-}" ]; then
 	want=$PHPMYADMIN_SHA256
 else
-	curl -fsSL --retry 3 -o "$archive.sha256" "$base/${name}.tar.gz.sha256"
+	curl -fsSL --retry 3 --retry-all-errors -o "$archive.sha256" "$base/${name}.tar.gz.sha256"
 	want=$(cut -d' ' -f1 <"$archive.sha256")
 fi
 got=$(sha256sum "$archive" | cut -d' ' -f1)

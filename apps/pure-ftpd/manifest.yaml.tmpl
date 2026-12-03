@@ -1,0 +1,54 @@
+# Template for the published Pure-FTPd manifest. It is rendered, never shipped:
+# `apps/pure-ftpd/release.sh` fills every <…> from the tarballs it built and
+# measured.
+#
+# Accounts are virtual (puredb, managed with the packaged `pure-pw`), not system
+# accounts: an FTP login is not a shell account, and the panel can create and
+# remove one without touching /etc/passwd or PAM. The package ships the daemon,
+# the account tool and a wrapper; the panel wires accounts and ports later.
+#
+# This is the only package here that runs as root, and the reason is the
+# protocol: binding port 21, chrooting each session into the account's home and
+# switching the worker to that account's uid are three privileged operations
+# pure-ftpd cannot do as an unprivileged user. The wrapper constrains everything
+# else it can (no anonymous login, chroot everyone, fixed passive range,
+# connection limits), and scripts/check-package-contracts.sh fails any other
+# package that asks for root.
+id: pure-ftpd
+name: Pure-FTPd
+version: <version>
+build: <build>
+runtime:
+  kind: systemd
+  # root because FTP needs chroot + setuid per session; see the note above.
+  user: root
+  executable: sbin/pure-ftpd
+  test_args: ["--test-config"]
+  log_dir: /opt/saopanel/log/apps
+  data_dir: true
+summary: Pure-FTPd FTP 服务（自带 rootfs，虚拟用户，面板后续接管账号）
+homepage: https://github.com/<org>/saopanel-apps
+install:
+  type: tarball
+  artefacts:
+<artefacts>
+  # Mirrors list release directories, not files: the panel rewrites each one to
+  # this host's artefact name, so one entry serves both architectures.
+  mirrors:
+<mirrors>
+capabilities: [ftp]
+# No ports: the installer probes a declared port with an HTTP request, and FTP
+# answers its own protocol on 21 plus a passive range (30000-30009, fixed by the
+# wrapper). Declaring 21 here would make a working service look broken.
+services:
+  - unit: saopanel-pure-ftpd
+    ports: []
+uninstall:
+  remove:
+    - "{prefix}"
+    - /etc/systemd/system/saopanel-pure-ftpd.service
+  keep:
+    - /opt/saopanel/www
+    - /opt/saopanel/data/pure-ftpd
+    - /opt/saopanel/state/site-conf
+    - /opt/saopanel/state/certs

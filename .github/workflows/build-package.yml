@@ -1,0 +1,203 @@
+name: build-package
+
+# The build-and-release body every app shares.
+#
+# Two architectures, one script each; then a release whose manifest is rendered
+# from the tarballs that were just built, so its sha256 and size are measured,
+# never typed. Each apps/<app> has a thin workflow that supplies its tag trigger
+# and the few inputs below — nine packages used to mean nine copies of this
+# file, and a fix in one of them was a fix in one of them.
+#
+# Both architectures run on x86 runners: the arm64 leg is cross-built under
+# qemu, which is slower than a native arm runner but produces the same bytes,
+# because every source is pinned by sha256 and the base image by digest.
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Package id, matching apps/<app>
+        type: string
+        required: true
+      resolve_base:
+        description: Resolve a digest for the base image the build pins (false for payload-only apps)
+        type: boolean
+        required: false
+        default: true
+      smoke_skip_arch:
+        description: Architecture whose leg skips the server smoke test, or empty
+        type: string
+        required: false
+        default: ''
+      verify:
+        description: Extra commands run in dist/ after the checksum check
+        type: string
+        required: false
+        default: ''
+      manifest_check:
+        description: Extra commands run before the manifest is published
+        type: string
+        required: false
+        default: ''
+      extra_release_files:
+        description: Extra assets uploaded to the release (nginx -V output)
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  # The same check contracts.yml runs on every push to master. A tag push does
+  # not trigger that workflow, and a manifest whose contract broke has no
+  # business being published — so the release path asks for it by name.
+  contracts:
+    uses: ./.github/workflows/contracts.yml
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # A private repo has no arm64 runner; this is a no-op where the runner is
+      # already native and registers binfmt where it is not.
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch == 'arm64'
+
+      # The digest is resolved here, not committed by hand: a wrong constant is
+      # a build that silently uses a different toolchain. The daocloud mirror is
+      # the fallback because registry-1.docker.io is unreachable from some
+      # networks.
+      #
+      # The tag comes from the app's own build.sh, not from an input: two places
+      # that name a base are two places that can disagree, and the one CI would
+      # win with is not the one a reviewer read.
+      - name: resolve base image digest
+        if: inputs.resolve_base
+        run: |
+          set -eu
+          line="$(grep -m1 '^ALPINE_IMAGE=' "apps/${{ inputs.app }}/build.sh" || true)"
+          TAG="$(printf '%s\n' "$line" | grep -o 'alpine:[0-9.]*' | head -1 || true)"
+          if [ -z "$TAG" ]; then
+            echo "apps/${{ inputs.app }}/build.sh pins no alpine base" >&2
+            exit 1
+          fi
+          echo "base image: ${TAG}"
+          D="$(docker buildx imagetools inspect "$TAG" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+          if [ -z "$D" ]; then
+            D="$(skopeo inspect --format '{{.Digest}}' "docker://docker.m.daocloud.io/library/${TAG}" 2>/dev/null || true)"
+          fi
+          if [ -z "$D" ]; then
+            echo "could not resolve a digest for ${TAG}; refusing to build loose" >&2
+            exit 1
+          fi
+          echo "${TAG}@${D}"
+          echo "ALPINE_IMAGE=${TAG}@${D}" >> "$GITHUB_ENV"
+
+      # A cross-arch leg runs the whole payload under qemu. Where the package
+      # says so, the server smoke test is skipped there: an emulated database
+      # bootstrap takes longer than the job allows, and the native leg already
+      # proved the payload starts. What the leg still proves is the part
+      # architecture breaks — the wrapper, the bundled loader and the binary
+      # load and report their version.
+      - name: build
+        env:
+          SKIP_SMOKE: ${{ inputs.smoke_skip_arch == matrix.arch && '1' || '0' }}
+          # Honoured by the one build that runs outside a container.
+          DIST_DIR: ${{ github.workspace }}/dist
+        run: |
+          chmod +x "apps/${{ inputs.app }}/build.sh"
+          TARGETARCH=${{ matrix.arch }} sh "apps/${{ inputs.app }}/build.sh"
+
+      - name: verify artefact
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          tar -tzf "${{ inputs.app }}"-*-linux-${{ matrix.arch }}.tar.gz >/dev/null
+          cat "${{ inputs.app }}-version-${{ matrix.arch }}.txt"
+          ${{ inputs.verify }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.app }}-${{ matrix.arch }}
+          path: dist/*
+
+  release:
+    needs: [build, contracts]
+    # workflow_dispatch can be run on a branch, where there is no release to
+    # publish to. Only a tag gets this far.
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # The manifest is rendered from the tarballs that were just built, so its
+      # sha256 and size are measured, never typed. release.sh refuses to publish
+      # with a missing architecture or a leftover placeholder.
+      - name: render manifest
+        env:
+          APP_ORG: ${{ github.repository_owner }}
+        run: |
+          chmod +x "apps/${{ inputs.app }}/build.sh" "apps/${{ inputs.app }}/release.sh"
+          bash "apps/${{ inputs.app }}/release.sh" --from-existing
+
+      # The final judge is the panel's own loader (saopanel/internal/appstore/
+      # manifest), and it runs in the panel repo when the manifests are packaged
+      # into a release: `make release` refuses a manifest the panel cannot read.
+      # Here the checks that need no panel source are the ones that catch the
+      # mistakes this workflow can actually make.
+      - name: check the manifest is complete
+        run: |
+          echo "manifest written: $(wc -l < "dist/apps/${{ inputs.app }}.yaml") lines"
+          test "$(grep -c 'sha256: "' "dist/apps/${{ inputs.app }}.yaml")" -eq 2
+          test "$(grep -c 'arch: ' "dist/apps/${{ inputs.app }}.yaml")" -eq 2
+          ! grep -nE '<[a-z]+>' "dist/apps/${{ inputs.app }}.yaml"
+          ${{ inputs.manifest_check }}
+          cat "dist/apps/${{ inputs.app }}.yaml"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/${{ inputs.app }}-*-linux-*.tar.gz
+            dist/${{ inputs.app }}-version-*.txt
+            dist/SHA256SUMS
+            dist/apps/${{ inputs.app }}.yaml
+
+      # nginx publishes `nginx -V` verbatim next to its tarballs. Nothing else
+      # has an extra asset, and an empty pattern in the list above is not the
+      # same as a missing file: this step simply does not run.
+      - name: upload extra release assets
+        if: inputs.extra_release_files != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" ${{ inputs.extra_release_files }} --clobber
+
+      # Mirror to R2 with the same names, so a blocked GitHub still installs.
+      # Opt-in: a repository that has not defined the R2_* secrets skips this
+      # step rather than painting the run red after the release is already out.
+      - name: sync to R2
+        if: vars.R2_ENABLED == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          command -v aws >/dev/null || pipx install awscli >/dev/null
+          for f in dist/${{ inputs.app }}-*-linux-*.tar.gz dist/SHA256SUMS "dist/apps/${{ inputs.app }}.yaml"; do
+            aws s3 cp "$f" "s3://$R2_BUCKET/apps/${{ inputs.app }}/${GITHUB_REF_NAME#${{ inputs.app }}-v}/$(basename "$f")" \
+              --endpoint-url "$R2_ENDPOINT"
+          done

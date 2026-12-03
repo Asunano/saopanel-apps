@@ -140,7 +140,15 @@ for manifest in apps/*/manifest.yaml.tmpl; do
 		normalized_user=$(printf '%s' "$user" | tr '[:upper:]' '[:lower:]' | tr -d '"')
 		case "$normalized_user" in
 		root | 0 | 0:0)
-			fail "$app runtime.user must not be root (got '$user')"
+			# The one exception, named rather than described: FTP chroots into
+			# the account's home and hands the worker to that uid, and pure-ftpd
+			# cannot do either without privilege. The manifest has to carry the
+			# justification, or the exception is just a hole.
+			if [ "$app" = pure-ftpd ] && grep -q 'chroot' "$manifest"; then
+				pass "$app runs as root: FTP chroot/setuid, justified in the manifest"
+			else
+				fail "$app runtime.user must not be root (got '$user')"
+			fi
 			;;
 		*)
 			pass "$app runtime.user is non-root ($user)"
@@ -152,9 +160,15 @@ for manifest in apps/*/manifest.yaml.tmpl; do
 
 	case "$executable" in
 	sbin/*)
+		# A series package stages its executable in the shared PHP builder, not
+		# in its own five-line wrapper. Look wherever the build actually says.
+		build_sources=$build
+		if grep -qF 'apps/lib/php-fpm-build.sh' "$build"; then
+			build_sources="$build apps/lib/php-fpm-build.sh"
+		fi
 		if [ ! -f "$build" ]; then
 			fail "$app runtime.executable is $executable but $build is missing"
-		elif grep -F "\"\$stage/$executable\"" "$build" |
+		elif grep -hF "\"\$stage/$executable\"" $build_sources |
 			grep -Eq '(^|[[:space:]])(cat >|cp[[:space:]])'; then
 			pass "$app build.sh stages runtime.executable ($executable)"
 		else
@@ -577,6 +591,214 @@ else
 	assert_text_contains 'nginx http block loads app-provided vhosts' "$nginx_http_active" \
 		'include /opt/saopanel/apps/*/current/conf/nginx/*.conf;'
 fi
+
+# Wiring. A package that builds but cannot be released is a package the store
+# never sees, and one whose release script drifted away from the shared body is
+# a rule that has to be fixed in every copy again. Everything below is about the
+# path from a tag to a published manifest, not about the payload itself.
+wiring_packages=0
+for dir in apps/*/; do
+	[ -f "${dir}manifest.yaml.tmpl" ] || continue
+	app=${dir#apps/}
+	app=${app%/}
+	wiring_packages=$((wiring_packages + 1))
+
+	if [ ! -f "${dir}build.sh" ]; then
+		fail "$app has no build.sh"
+	else
+		pass "$app has a build script"
+	fi
+	if [ ! -f "${dir}release.sh" ]; then
+		fail "$app has no release.sh"
+		continue
+	fi
+	assert_contains "$app release.sh renders through the shared body" \
+		"${dir}release.sh" 'lib/release.sh'
+
+	# The manifest names the version in dist/<app>-version-<arch>.txt, which only
+	# exists because the build wrote it. A series build may delegate that write
+	# to the shared PHP builder, but only if it is the app's own APP_ID that the
+	# builder is handed: a wrapper that sets the wrong id publishes one package's
+	# version under another package's name.
+	if grep -qF "${app}-version-" "${dir}build.sh"; then
+		pass "$app build reports its own version"
+	elif grep -qF "APP_ID=${app}" "${dir}build.sh" && {
+		grep -qF '${APP_ID}-version-' "${dir}build.sh" ||
+			{ grep -qF 'apps/lib/php-fpm-build.sh' "${dir}build.sh" &&
+				grep -qF '${APP_ID}-version-' apps/lib/php-fpm-build.sh; }
+	}; then
+		pass "$app build reports its own version (through APP_ID)"
+	else
+		fail "$app build does not write dist/${app}-version-<arch>.txt"
+	fi
+
+	wf=$(grep -rlsF "tags: ['${app}-v*']" .github/workflows/ | head -1)
+	if [ -z "$wf" ]; then
+		fail "$app has no workflow triggered by ${app}-v*"
+		continue
+	fi
+	pass "$app is released by ${wf##*/}"
+	# App workflows are triggers and inputs only. A copy of the build body in
+	# one of them is how the R2 mirror ended up uploading nginx tarballs under
+	# three other apps' names.
+	assert_contains "$app workflow calls the shared build" "$wf" \
+		'uses: ./.github/workflows/build-package.yml'
+	assert_contains "$app workflow names its package" "$wf" "app: ${app}"
+	assert_absent "$app workflow carries no release loop of its own" "$wf" \
+		'for f in dist/'
+done
+[ "$wiring_packages" -ge 10 ] || fail "expected at least 10 wired packages, found $wiring_packages"
+
+# The shared body is the only place that talks to the release: it must run the
+# contract check, render from the tarballs it built, publish only on a tag, and
+# mirror the app it was asked for rather than one hardcoded name.
+shared=.github/workflows/build-package.yml
+assert_contains 'shared build runs the package contracts' "$shared" \
+	'uses: ./.github/workflows/contracts.yml'
+assert_contains 'shared build publishes only for a tag' "$shared" \
+	"if: startsWith(github.ref, 'refs/tags/')"
+assert_contains 'shared build mirrors the app it was given' "$shared" \
+	'dist/${{ inputs.app }}-*-linux-*.tar.gz'
+assert_absent 'shared build mirrors no hardcoded app' "$shared" 'dist/nginx-'
+# One base per package, named in one place. An input naming a base would let CI
+# build on an image the build.sh beside it does not pin.
+assert_absent 'shared build takes no base image input' "$shared" 'base_image:'
+
+# Versions are app identities here: the installer puts one prefix and one unit
+# per id, so two PHP series have to be two packages. Each series' build has to
+# name its own series and each manifest has to describe that series' paths.
+for spec in "php-fpm 83" "php84-fpm 84" "php85-fpm 85"; do
+	set -- $spec
+	php_app=$1
+	series=$2
+	assert_contains "${php_app} build selects PHP ${series}" "apps/${php_app}/build.sh" \
+		"PHP_SERIES=${series}"
+	assert_contains "${php_app} manifest runs the ${series} pool" \
+		"apps/${php_app}/manifest.yaml.tmpl" "{prefix}/etc/php${series}/php-fpm.conf"
+	assert_contains "${php_app} manifest owns its unit" \
+		"apps/${php_app}/manifest.yaml.tmpl" "unit: saopanel-${php_app}"
+	assert_contains "${php_app} advertises its series" \
+		"apps/${php_app}/manifest.yaml.tmpl" "php${series}_fpm"
+done
+# 8.3.36's tags keep the standalone recipe that produced them; 8.3.37 is a new
+# upstream version and therefore a new build series, which is when a package is
+# allowed to change shape.
+assert_contains 'php-fpm is a series package from 8.3.37 on' \
+	apps/php-fpm/build.sh 'apps/lib/php-fpm-build.sh'
+assert_contains 'php-fpm advertises its series' \
+	apps/php-fpm/manifest.yaml.tmpl 'php83_fpm'
+
+# Every base image is pinned to a digest: a tag can be re-pointed, and the
+# checksums in these manifests are only meaningful if the bytes behind them were
+# produced by the toolchain that was reviewed.
+for build in apps/*/build.sh; do
+	app=${build#apps/}
+	app=${app%/build.sh}
+	if grep -q '^kind: files' "apps/${app}/manifest.yaml.tmpl"; then
+		pass "$app has no base image (files package)"
+		continue
+	fi
+	base=$(grep -o 'alpine:[0-9.]*@sha256:[a-f0-9]*' "$build" | head -1)
+	if [ -z "$base" ]; then
+		fail "$app pins no digest-bearing alpine base"
+	else
+		pass "$app pins its own base (${base%:*})"
+	fi
+done
+
+# A series can only be built on a base that ships it: 8.4 exists from 3.21, 8.5
+# from 3.23. This is the constraint the per-package base exists to express.
+case "$(grep -o 'alpine:[0-9.]*' apps/php85-fpm/build.sh | head -1)" in
+alpine:3.23 | alpine:3.24 | alpine:3.25) pass 'php85-fpm is built on a base that ships 8.5' ;;
+*) fail "php85-fpm needs alpine 3.23 or newer, got $(grep -o 'alpine:[0-9.]*' apps/php85-fpm/build.sh | head -1)" ;;
+esac
+case "$(grep -o 'alpine:[0-9.]*' apps/php84-fpm/build.sh | head -1)" in
+alpine:3.2[1-9]) pass 'php84-fpm is built on a base that ships 8.4' ;;
+*) fail "php84-fpm needs alpine 3.21 or newer, got $(grep -o 'alpine:[0-9.]*' apps/php84-fpm/build.sh | head -1)" ;;
+esac
+
+# Alpine 3.23 ships no php85-opcache. A manifest that advertised it would be a
+# capability the binary cannot deliver.
+php85_caps=$(field_value apps/php85-fpm/manifest.yaml.tmpl capabilities | trim)
+case "$php85_caps" in
+*php85_opcache*)
+	fail "php85-fpm must not advertise opcache (got '$php85_caps')"
+	;;
+*)
+	pass "php85-fpm advertises no opcache ($php85_caps)"
+	;;
+esac
+assert_contains 'php84-fpm still advertises opcache' \
+	apps/php84-fpm/manifest.yaml.tmpl 'php84_opcache'
+# phpMyAdmin's vhost points at the 8.3 socket. It must not be installable
+# against a series whose socket is elsewhere.
+assert_contains 'phpmyadmin still requires PHP 8.3' \
+	apps/phpmyadmin/manifest.yaml.tmpl 'requires: [web-server, php83_fpm, mysql]'
+
+# A package that ships its own musl rootfs has to point the bundled loader at
+# it. Without that line the loader searches the host's /lib — a glibc machine —
+# and refuses to start, which is a bug that only shows up on the customer's box.
+for build in apps/*/build.sh apps/lib/php-fpm-build.sh; do
+	grep -qF 'rootfs/usr' "$build" || continue
+	app=${build#apps/}
+	app=${app%/build.sh}
+	assert_contains "$app points the bundled loader at its own libraries" \
+		"$build" 'LD_LIBRARY_PATH='
+done
+
+# Pure-FTPd: virtual accounts, no anonymous login, chrooted sessions, and a
+# passive range the panel has to open. The daemon is the one root service here,
+# asserted above; these are the properties that keep that acceptable.
+ftp_build=apps/pure-ftpd/build.sh
+assert_contains 'pure-ftpd disables anonymous login' "$ftp_build" '-E -A -j'
+assert_contains 'pure-ftpd chroots every session' "$ftp_build" '-A'
+assert_contains 'pure-ftpd authenticates from its own database' "$ftp_build" 'puredb:'
+assert_contains 'pure-ftpd declares a passive range' "$ftp_build" '-p "$PASSIVE"'
+assert_contains 'pure-ftpd ships the account tool' "$ftp_build" 'pure-pw'
+assert_contains 'pure-ftpd proves anonymous is refused' "$ftp_build" \
+	'accepted an anonymous login'
+assert_contains 'pure-ftpd manifest keeps FTP off the HTTP probe' \
+	apps/pure-ftpd/manifest.yaml.tmpl 'ports: []'
+assert_contains 'pure-ftpd owns an account database' \
+	apps/pure-ftpd/manifest.yaml.tmpl 'data_dir: true'
+assert_contains 'pure-ftpd advertises its capability' \
+	apps/pure-ftpd/manifest.yaml.tmpl 'capabilities: [ftp]'
+
+# memcached: no data directory (nothing survives a restart), no declared port
+# (the installer probes with HTTP, and a cache answers its own protocol).
+assert_contains 'memcached manifest keeps its listener off the probe' \
+	apps/memcached/manifest.yaml.tmpl 'ports: []'
+assert_absent 'memcached manifest promises no data directory' \
+	apps/memcached/manifest.yaml.tmpl 'data_dir: true'
+assert_contains 'memcached binds loopback only' apps/memcached/build.sh '-l 127.0.0.1'
+assert_contains 'memcached disables UDP' apps/memcached/build.sh '-U 0'
+
+# publish.sh pushes the branch the contract check watches. It used to default to
+# `main` while contracts.yml watched `master`, so the push that carries a
+# release also skipped the check on it.
+publish_branch=$(grep -oE 'BRANCH=\$\{BRANCH:-[A-Za-z0-9._/-]+\}' apps/publish.sh |
+	head -1 | sed -e 's/.*:-//' -e 's/}$//')
+contracts_branch=$(grep -oE '^[[:space:]]*branches: \[[A-Za-z0-9._/-]+\]' \
+	.github/workflows/contracts.yml | head -1 | sed -e 's/.*\[//' -e 's/\]$//')
+assert_eq 'publish.sh pushes the branch contracts.yml watches' \
+	"$contracts_branch" "$publish_branch"
+
+# A cross-arch leg skips the database smoke test, but not the proof that the
+# payload it just packaged runs there at all. The loader/binary check has to sit
+# before the skip, or arm64 ships bytes nobody ever executed.
+for build in apps/mariadb/build.sh apps/postgresql/build.sh apps/redis/build.sh; do
+	app=${build#apps/}
+	app=${app%/build.sh}
+	assert_contains "$app proves the payload loads on this architecture" \
+		"$build" 'version_out=$('
+	load_line=$(grep -nF 'version_out=$(' "$build" | head -1 | cut -d: -f1)
+	skip_line=$(grep -nF 'if [ "${SKIP_SMOKE:-0}" = "1" ]' "$build" | head -1 | cut -d: -f1)
+	if [ -n "$load_line" ] && [ -n "$skip_line" ] && [ "$load_line" -lt "$skip_line" ]; then
+		pass "$app runs the loader proof before the smoke test can be skipped"
+	else
+		fail "$app must run the loader proof before the smoke test is skipped"
+	fi
+done
 
 printf '\n%d checks, %d failed\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]

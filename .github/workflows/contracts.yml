@@ -1,18 +1,22 @@
 name: package contracts
 
+# `workflow_call` is what the build workflows use: a tag push does not run the
+# push trigger below (that one is branch-scoped), so every release path has to
+# ask for this check explicitly rather than hope it already ran.
 on:
   pull_request:
     paths:
       - 'apps/**'
       - 'scripts/**'
-      - '.github/workflows/contracts.yml'
+      - '.github/workflows/**'
   push:
     branches: [master]
     paths:
       - 'apps/**'
       - 'scripts/**'
-      - '.github/workflows/contracts.yml'
+      - '.github/workflows/**'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

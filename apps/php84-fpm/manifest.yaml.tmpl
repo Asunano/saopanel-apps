@@ -1,0 +1,45 @@
+# Template for the published PHP 8.4 FPM manifest. It is rendered, never
+# shipped: `apps/php84-fpm/release.sh` fills every <…> from the tarballs it built
+# and measured.
+#
+# A separate app id from php-fpm (8.3) on purpose. The installer gives each id
+# its own prefix, unit and socket name, which is the only way two PHP series can
+# be installed at the same time; a site chooses one by pointing fastcgi_pass at
+# that series' socket. The 8.3 package keeps its original id because renaming it
+# would move the prefix of every machine that already has it.
+id: php84-fpm
+name: PHP-FPM 8.4
+version: <version>
+build: <build>
+runtime:
+  kind: systemd
+  user: www-php
+  executable: sbin/php-fpm
+  args: ["-F", "-y", "{prefix}/etc/php84/php-fpm.conf"]
+  test_args: ["-t", "-y", "{prefix}/etc/php84/php-fpm.conf"]
+  reload_signal: USR2
+  runtime_directory: saopanel/php
+  log_dir: /opt/saopanel/log/apps
+summary: Alpine 3.23 rootfs 上的 PHP 8.4 FPM，与 8.3 可并存，共享 saopanel pool
+homepage: https://github.com/<org>/saopanel-apps
+install:
+  type: tarball
+  artefacts:
+<artefacts>
+  mirrors:
+<mirrors>
+# The series name is part of every capability: a site or an app that needs 8.4
+# must not be satisfied by 8.5, and phpMyAdmin (which needs 8.3) must not be
+# satisfied by this package.
+capabilities: [php84_fpm, php84_opcache, php84_sqlite, php84_mysqli, php84_pdo_mysql, php84_sodium]
+services:
+  - unit: saopanel-php84-fpm
+    ports: []
+uninstall:
+  remove:
+    - "{prefix}"
+    - /etc/systemd/system/saopanel-php84-fpm.service
+  keep:
+    - /opt/saopanel/www
+    - /opt/saopanel/state/site-conf
+    - /opt/saopanel/state/certs

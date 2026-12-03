@@ -1,0 +1,28 @@
+name: build-redis
+
+# The tag trigger and the inputs. The build itself — both architectures,
+# the contracts check, the release and its mirror — is build-package.yml.
+on:
+  push:
+    tags: ['redis-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    uses: ./.github/workflows/build-package.yml
+    with:
+      app: redis
+      smoke_skip_arch: arm64
+      verify: |
+        for f in ./*-linux-*.tar.gz; do
+          for member in sbin/redis sbin/redis-cli rootfs/usr/libexec-redis/redis-server manifest.json; do
+            tar -tzf "$f" | grep -qx "$member" || { echo "$f has no $member" >&2; exit 1; }
+          done
+        done
+      manifest_check: |
+        grep -q 'runtime_directory: saopanel/redis' "dist/apps/redis.yaml"
+        grep -q 'data_dir: true' "dist/apps/redis.yaml"
+    secrets: inherit

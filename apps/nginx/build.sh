@@ -369,6 +369,21 @@ for mod in --with-http_v2_module --with-stream --with-http_realip_module; do
 	fi
 done
 
+# The version the manifest will name, read back out of the binary's own first
+# line ("nginx version: nginx/1.31.9") rather than out of $VERSION. Every other
+# package here writes dist/<app>-version-<arch>.txt for the same reason: a
+# release must not be able to publish a version the bytes do not report.
+built_version=$(sed -n 's|^nginx version: nginx/\([0-9][^ ]*\)$|\1|p' "/w/dist/nginx-V-${ARCH}.txt" | head -1)
+[ -n "$built_version" ] || {
+	echo "build.sh: nginx -V did not report a version" >&2
+	exit 5
+}
+[ "$built_version" = "$VERSION" ] || {
+	echo "build.sh: built nginx reports ${built_version}, wanted ${VERSION}" >&2
+	exit 5
+}
+printf '%s\n' "$built_version" >"/w/dist/nginx-version-${ARCH}.txt"
+
 name="nginx-${VERSION}-${BUILD}-linux-${ARCH}.tar.gz"
 tar -C "$stage" -czf "/w/dist/$name" --owner=0 --group=0 --numeric-owner \
 	sbin/nginx conf/nginx.conf conf/mime.types conf/fastcgi_params test.conf manifest.json

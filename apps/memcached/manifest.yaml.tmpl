@@ -1,0 +1,48 @@
+# Template for the published memcached manifest. It is rendered, never shipped:
+# `apps/memcached/release.sh` fills every <…> from the tarballs it built and
+# measured.
+#
+# memcached is a service with no data directory and no socket: it keeps
+# everything in RAM, and it has no authentication of its own. That shapes the
+# package — the wrapper binds loopback only, disables UDP (an amplification
+# vector into a credential-less service), and caps the memory with -m, so the
+# cache cannot be used to exhaust the machine's memory.
+#
+# The TCP listener is a site-facing cache, not a management interface, so the
+# manifest declares no ports: the installer probes a declared port with an HTTP
+# request and a cache answers its own protocol. A declaring port here would make
+# a working service look broken.
+id: memcached
+name: Memcached
+version: <version>
+build: <build>
+runtime:
+  kind: systemd
+  user: memcached
+  executable: sbin/memcached
+  test_args: ["--test-config"]
+  log_dir: /opt/saopanel/log/apps
+summary: Memcached 内存缓存服务（自带 rootfs，仅监听 127.0.0.1）
+homepage: https://github.com/<org>/saopanel-apps
+install:
+  type: tarball
+  artefacts:
+<artefacts>
+  # Mirrors list release directories, not files: the panel rewrites each one to
+  # this host's artefact name, so one entry serves both architectures.
+  mirrors:
+<mirrors>
+capabilities: [memcached]
+# No ports, for the reason above. No data_dir either: nothing here survives a
+# restart, and a "keep the data on uninstall" entry would promise otherwise.
+services:
+  - unit: saopanel-memcached
+    ports: []
+uninstall:
+  remove:
+    - "{prefix}"
+    - /etc/systemd/system/saopanel-memcached.service
+  keep:
+    - /opt/saopanel/www
+    - /opt/saopanel/state/site-conf
+    - /opt/saopanel/state/certs

@@ -329,6 +329,24 @@ if su www-php -s /bin/sh -c 'id -nG' | tr ' ' '\n' | grep -qx saopanel-db; then
 	exit 3
 fi
 
+# The wrapper, the bundled loader and the server binary have to load on the
+# architecture this leg is building, even when the smoke test below is skipped.
+# A wrong loader name, a missing library or a binary built for the other
+# architecture is invisible to a tarball listing and fatal on the customer's
+# machine, so this runs on every leg and is not part of SKIP_SMOKE.
+version_out=$("$stage/sbin/redis" --version 2>&1) || {
+	echo "build.sh: the packaged redis-server does not run on ${ARCH}:" >&2
+	printf '%s\n' "$version_out" >&2
+	exit 3
+}
+case "$version_out" in
+*"$VERSION"*) ;;
+*)
+	echo "build.sh: packaged redis-server reports '${version_out}', wanted ${VERSION}" >&2
+	exit 3
+	;;
+esac
+
 if [ "${SKIP_SMOKE:-0}" = "1" ]; then
 	echo ">> smoke test skipped (SKIP_SMOKE=1)"
 else
