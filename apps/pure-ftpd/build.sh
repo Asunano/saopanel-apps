@@ -17,7 +17,7 @@
 set -eu
 
 APP_ID=pure-ftpd
-BUILD=${BUILD:-sao-r2}
+BUILD=${BUILD:-sao-r3}
 ARCH=${TARGETARCH:-$(uname -m)}
 ALPINE_IMAGE=${ALPINE_IMAGE:-alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf}
 
@@ -219,12 +219,12 @@ chown -R "$site_uid:$site_gid" "$smoke/www/site"
 # The account database and both files are created by the wrapper itself, so the
 # test starts from the same state a fresh install does.
 SAOPANEL_FTP_DATA="$smoke/data" "$stage/sbin/pure-ftpd" --test-config
-"$MUSL" "$PUREPW" useradd smoke -f "$smoke/data/pureftpd.passwd" \
+"$stage/rootfs/lib/$MUSL" "$PUREPW" useradd smoke -f "$smoke/data/pureftpd.passwd" \
 	-u "$site_uid" -g "$site_gid" -d "$smoke/www/site" <<PASS
 smoke-pass
 smoke-pass
 PASS
-"$MUSL" "$PUREPW" mkdb "$smoke/data/pureftpd.pdb" -f "$smoke/data/pureftpd.passwd"
+"$stage/rootfs/lib/$MUSL" "$PUREPW" mkdb "$smoke/data/pureftpd.pdb" -f "$smoke/data/pureftpd.passwd"
 
 # wait_for_banner waits for the 220 greeting, a dead server, or 30s. A greeting
 # means the daemon loaded, built its database and is listening.

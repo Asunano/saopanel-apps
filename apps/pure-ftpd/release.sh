@@ -9,7 +9,7 @@
 # apps/lib/release.sh.
 set -euo pipefail
 
-BUILD=${BUILD:-sao-r2}
+BUILD=${BUILD:-sao-r3}
 APP_VERSION_PATTERN='[0-9]*.[0-9]*'
 APP_VERSION_EXPECT='a Pure-FTPd version'
 

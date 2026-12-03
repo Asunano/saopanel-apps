@@ -20,7 +20,7 @@
 set -eu
 
 APP_ID=openresty
-BUILD=${BUILD:-sao-r2}
+BUILD=${BUILD:-sao-r3}
 ARCH=${TARGETARCH:-$(uname -m)}
 ALPINE_IMAGE=${ALPINE_IMAGE:-alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf}
 
@@ -263,7 +263,7 @@ echo ">> self-check: openresty -V"
 
 name="${APP_ID}-${VERSION}-${BUILD}-linux-${ARCH}.tar.gz"
 mkdir -p /w/dist
-tar -C "$stage" -czf "/w/dist/$name" --owner=0 --group=0 --numeric-owner \
+tar -C "$stage" -czf "/w/dist/$name" \
 	sbin rootfs conf test.conf run tmp manifest.json
 printf '%s\n' "$VERSION" >"/w/dist/${APP_ID}-version-${ARCH}.txt"
 (cd /w/dist && { grep -v "  ${name}\$" SHA256SUMS 2>/dev/null || true; sha256sum "$name"; } >SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)
