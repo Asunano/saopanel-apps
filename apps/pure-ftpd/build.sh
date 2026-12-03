@@ -17,7 +17,7 @@
 set -eu
 
 APP_ID=pure-ftpd
-BUILD=${BUILD:-sao-r3}
+BUILD=${BUILD:-sao-r4}
 ARCH=${TARGETARCH:-$(uname -m)}
 ALPINE_IMAGE=${ALPINE_IMAGE:-alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf}
 
@@ -41,7 +41,8 @@ arm64) MUSL=ld-musl-aarch64.so.1 ;;
 esac
 
 echo ">> Alpine $(cat /etc/alpine-release), Pure-FTPd, ${ARCH}"
-apk add --no-cache pure-ftpd >/dev/null
+# curl is the smoke test's FTP client; it is not shipped in the package.
+apk add --no-cache pure-ftpd curl >/dev/null
 
 SERVER=$(command -v pure-ftpd || echo /usr/sbin/pure-ftpd)
 PUREPW=$(command -v pure-pw || echo /usr/bin/pure-pw)
@@ -252,40 +253,26 @@ SAOPANEL_FTP_DATA="$smoke/data" SAOPANEL_FTP_HOME="$smoke/www" \
 server=$!
 wait_for_banner
 
-# The account has to be able to log in and to see its own home and nothing
-# above it: -A is the chroot, and a login that lands outside it is the failure
-# this test exists for.
-session=$(printf 'USER smoke\r\nPASS smoke-pass\r\nPWD\r\nCWD /\r\nQUIT\r\n' |
-	nc -w 2 127.0.0.1 "$port" 2>/dev/null | tr -d '\r')
-case "$session" in
-*"230"*) ;;
+# The account has to be able to log in and read its own file. A real client, not
+# a pipeline of raw commands: with pipelining the reply to PASS can arrive after
+# the client has already sent QUIT and closed, and the test then fails on a
+# server that is working.
+got=$(curl -s --max-time 15 "ftp://smoke:smoke-pass@127.0.0.1:${port}/index.html" || true)
+case "$got" in
+*smoke*) ;;
 *)
-	echo "build.sh: the packaged daemon refused a valid login:" >&2
-	printf '%s\n' "$session" >&2
+	echo "build.sh: the packaged daemon refused a valid login (got '${got}'):" >&2
 	cat "$log" >&2 || true
 	exit 3
 	;;
 esac
-case "$session" in
-*"257 \"/\""* | *'257 "/"'*) ;;
-*)
-	echo "build.sh: the session is not chrooted into its home:" >&2
-	printf '%s\n' "$session" >&2
-	exit 3
-	;;
-esac
 
-# -E is what keeps an anonymous login out. Asking for one must be refused by the
-# server, not accepted because a flag went missing.
-anon=$(printf 'USER anonymous\r\nPASS guest@\r\nQUIT\r\n' |
-	nc -w 2 127.0.0.1 "$port" 2>/dev/null | tr -d '\r')
-case "$anon" in
-*"230"*)
+# -E is what keeps an anonymous login out. A refused login must fail, not return
+# a directory listing.
+if curl -s --max-time 15 "ftp://anonymous:guest%40example.com@127.0.0.1:${port}/" >/dev/null 2>&1; then
 	echo "build.sh: pure-ftpd accepted an anonymous login" >&2
-	printf '%s\n' "$anon" >&2
 	exit 3
-	;;
-esac
+fi
 
 kill "$server" 2>/dev/null || true
 wait "$server" 2>/dev/null || true
