@@ -357,6 +357,21 @@ in_container() {
 		/opt/saopanel/state/site-conf /opt/saopanel/state/certs \
 		/run/saopanel "$log_dir" "$VERSION_DIR"
 
+	# The panel's own account is on every host before an app is installed: nginx
+	# and OpenResty are compiled to name it (nginx --user=saopanel), and when
+	# their config test runs as root nginx resolves that name. It is not a
+	# package account, so the manifest does not declare it and the installer --
+	# not this script -- creates it on a real host. Without it the first gate
+	# fails on a working package.
+	step "account: saopanel (the panel's own, created by its installer)"
+	if ! getent group saopanel >/dev/null 2>&1; then
+		groupadd --system saopanel
+	fi
+	if ! getent passwd saopanel >/dev/null 2>&1; then
+		useradd --system --gid saopanel --home-dir /nonexistent \
+			--no-create-home --shell /usr/sbin/nologin saopanel
+	fi
+
 	# --- b. the runtime account --------------------------------------------
 	if [ -n "$user" ] && [ "$user" != "root" ]; then
 		step "account: $user${group:+ (supplementary group $group)}"
@@ -656,6 +671,7 @@ print_plan() { # <plan dir> <manifest>
 	printf '  tarball:  %s\n' "$(plan_get "$1" tarball)"
 	printf '  inside:   mkdir -p /opt/saopanel/apps/%s/%s (plus log/data/run/state)\n' \
 		"$plan_app" "$(plan_get "$1" version)"
+	printf '  inside:   groupadd --system saopanel; useradd --system --gid saopanel saopanel (the panel account nginx names)\n'
 	if [ -n "$(plan_get "$1" user)" ] && [ "$(plan_get "$1" user)" != "root" ]; then
 		if [ -n "$(plan_get "$1" group)" ] && [ "$(plan_get "$1" group)" != "$(plan_get "$1" user)" ]; then
 			printf '  inside:   groupadd --system %s; useradd --system --gid %s --groups %s %s\n' \
