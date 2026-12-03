@@ -1,9 +1,9 @@
 #!/bin/sh
 # Build the PHP 8.5 FPM app package.
 #
-# Alpine 3.23 ships this series without php85-opcache (there is no such package
-# in its community repo), so this package carries no opcache and its manifest
-# does not advertise php85_opcache. Everything else matches php84-fpm.
+# Alpine packages no php85-opcache at all (3.23 through 3.25), so this package
+# carries no opcache and its manifest does not advertise php85_opcache.
+# Everything else matches php84-fpm.
 #
 # The packaging itself — rootfs, wrapper, php.ini, pool config, config test —
 # lives in apps/lib/php-fpm-build.sh, shared with every other PHP series. This

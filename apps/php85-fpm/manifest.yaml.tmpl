@@ -2,12 +2,13 @@
 # shipped: `apps/php85-fpm/release.sh` fills every <…> from the tarballs it built
 # and measured.
 #
-# Alpine 3.23 has no php85-opcache package, so this series ships without opcache
+# Alpine packages no php85-opcache on any base checked (3.23 through 3.25), so this
+# series ships without it
 # and must not advertise php85_opcache: a capability the store promises and the
 # binary cannot deliver fails at request time instead of at install time.
 id: php85-fpm
 name: PHP-FPM 8.5
-version: <version>
+version: "<version>"
 build: <build>
 runtime:
   kind: systemd
@@ -18,7 +19,7 @@ runtime:
   reload_signal: USR2
   runtime_directory: saopanel/php
   log_dir: /opt/saopanel/log/apps
-summary: Alpine 3.23 rootfs 上的 PHP 8.5 FPM（无 opcache），与 8.3/8.4 可并存
+summary: Alpine 3.24 rootfs 上的 PHP 8.5 FPM（无 opcache），与 8.3/8.4 可并存
 homepage: https://github.com/<org>/saopanel-apps
 install:
   type: tarball

@@ -1,0 +1,49 @@
+name: manifest schema
+
+# The panel reads dist/apps/<app>.yaml and there is no schema on its side, so a
+# manifest it cannot parse or interpret is only discovered at install time, on
+# a customer's machine. This workflow makes the shape machine-checkable before
+# a release: the schema is the contract, the validator is what enforces the
+# parts of it JSON Schema cannot express.
+#
+# `workflow_call` is for the release path: a tag push does not run the branch
+# triggers below, so build-package.yml can ask for this check by name once it
+# renders a manifest.
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'schema/**'
+      - 'scripts/validate-manifests.sh'
+  push:
+    branches: [master]
+    paths:
+      - 'apps/**'
+      - 'schema/**'
+      - 'scripts/validate-manifests.sh'
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  schema:
+    name: manifest schema
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install validator dependencies
+        run: python3 -m pip install --quiet pyyaml jsonschema
+
+      # Run the validator against a fixture instead of dist/apps: nothing is
+      # built on a pull request, and a validator that only ever saw generated
+      # files would be discovered broken on the one manifest nobody can
+      # regenerate locally. Copying the example to nginx.yaml proves the
+      # filename rule (id.yaml) as well as the content.
+      - name: validate the example manifest
+        run: |
+          fixture=$(mktemp -d)
+          mkdir -p "$fixture/dist/apps"
+          cp schema/examples/nginx.yaml "$fixture/dist/apps/nginx.yaml"
+          sh scripts/validate-manifests.sh "$fixture/dist/apps"

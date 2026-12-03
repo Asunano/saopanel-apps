@@ -840,5 +840,61 @@ for build in apps/mariadb/build.sh apps/postgresql/build.sh apps/redis/build.sh;
 	fi
 done
 
+# The manifest is read by another repository's loader, so its shape has to be
+# written down and checked here. A version rendered without quotes is a YAML
+# number: PostgreSQL's 17.6 would arrive at the panel as a float, not a string.
+for manifest in apps/*/manifest.yaml.tmpl; do
+	assert_contains "version placeholder is quoted in $(basename "$(dirname "$manifest")")" \
+		"$manifest" 'version: "<version>"'
+done
+
+assert_contains 'the rendered manifest has a schema' \
+	schema/manifest.schema.json '"$schema"'
+if command -v python3 >/dev/null 2>&1; then
+	if python3 -m json.tool schema/manifest.schema.json >/dev/null 2>&1; then
+		pass 'schema/manifest.schema.json is valid JSON'
+	else
+		fail 'schema/manifest.schema.json is not valid JSON'
+	fi
+else
+	fail 'python3 is needed to check schema/manifest.schema.json'
+fi
+assert_contains 'the schema ships a worked example' schema/examples/nginx.yaml 'id: nginx'
+
+# The release path runs both gates: the manifest is validated before it is
+# published, and the package is installed the way the panel installs it.
+shared_build=.github/workflows/build-package.yml
+assert_contains 'the release validates the rendered manifest' "$shared_build" \
+	'scripts/validate-manifests.sh'
+assert_contains 'the release installs the package before publishing it' "$shared_build" \
+	'scripts/install-smoke.sh'
+assert_contains 'the validator is runnable' scripts/validate-manifests.sh \
+	'jsonschema'
+assert_contains 'the install smoke has a dry-run mode' scripts/install-smoke.sh \
+	'--dry-run'
+
+# Documentation that the repository can be operated from.
+assert_contains 'the support matrix exists' docs/VERSIONS.md 'Alpine'
+assert_contains 'third-party licences are inventoried' THIRD_PARTY_LICENSES.md 'licen'
+assert_contains 'the README points at the support matrix' README.md 'docs/VERSIONS.md'
+assert_contains 'the README points at the licence inventory' README.md 'THIRD_PARTY_LICENSES.md'
+
+# The build number is written in two files per app. nginx's release script once
+# passed no BUILD to its build script, so a bumped number rebuilt the default one
+# and the release then looked for a tarball that was never produced.
+for build in apps/*/build.sh; do
+	app=${build#apps/}
+	app=${app%/build.sh}
+	[ -f "apps/$app/release.sh" ] || continue
+	build_num=$(sed -n 's/^BUILD=${BUILD:-\([^}]*\)}$/\1/p' "$build" | head -1)
+	release_num=$(sed -n 's/^BUILD=${BUILD:-\([^}]*\)}$/\1/p' "apps/$app/release.sh" | head -1)
+	if [ -z "$build_num" ] || [ -z "$release_num" ]; then
+		fail "$app does not declare its build number in both build.sh and release.sh"
+	else
+		assert_eq "$app build number" "$build_num" "$release_num"
+	fi
+done
+
+
 printf '\n%d checks, %d failed\n' "$checks" "$failures"
 [ "$failures" -eq 0 ]

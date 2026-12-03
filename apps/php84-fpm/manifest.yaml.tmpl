@@ -9,7 +9,7 @@
 # would move the prefix of every machine that already has it.
 id: php84-fpm
 name: PHP-FPM 8.4
-version: <version>
+version: "<version>"
 build: <build>
 runtime:
   kind: systemd
@@ -20,7 +20,7 @@ runtime:
   reload_signal: USR2
   runtime_directory: saopanel/php
   log_dir: /opt/saopanel/log/apps
-summary: Alpine 3.23 rootfs 上的 PHP 8.4 FPM，与 8.3 可并存，共享 saopanel pool
+summary: Alpine 3.24 rootfs 上的 PHP 8.4 FPM，与 8.3 可并存，共享 saopanel pool
 homepage: https://github.com/<org>/saopanel-apps
 install:
   type: tarball

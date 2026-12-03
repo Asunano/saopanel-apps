@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a memcached app package from a digest-pinned Alpine 3.23 rootfs.
+# Build a memcached app package from a digest-pinned Alpine 3.24 rootfs.
 #
 # memcached is the simplest service package here: no data directory, no Unix
 # socket, no first-start initialisation. What the wrapper owns is the part the

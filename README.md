@@ -261,3 +261,10 @@ check:
 
 The digest is the same on every registry (it hashes the manifest list, not a
 tag), so a mirror is only a different route to the same bytes.
+
+## Support and licensing
+
+`docs/VERSIONS.md` records each package's upstream version and Alpine base, the
+base's end-of-life date, and which series is therefore ageing.
+`THIRD_PARTY_LICENSES.md` records the licence of every bundled upstream, whether
+its text ships inside the tarball, and which items could not be verified.

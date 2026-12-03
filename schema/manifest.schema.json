@@ -1,0 +1,355 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "saopanel app manifest",
+  "description": "The rendered manifest a package publishes: dist/apps/<id>.yaml, produced by apps/<id>/release.sh from apps/<id>/manifest.yaml.tmpl. The panel loads this file into its app store, so it is the only contract between the two repositories.",
+  "$comment": "Shape, types and identifier syntax live here. Relationships between fields cannot be expressed in JSON Schema and are checked by scripts/validate-manifests.sh instead: both architectures appear exactly once, each url names the tarball its arch implies, sizes are positive, mirrors are directories, uninstall.keep never removes the app prefix, and no declared port is 0. That split is deliberate: a constraint belongs in the schema only if a JSON Schema validator can enforce it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "version",
+    "build",
+    "summary",
+    "homepage",
+    "capabilities",
+    "install",
+    "uninstall"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Package id. It is also the install prefix segment and the unit suffix, so it is the one name that may never change after a release: renaming it moves every installed machine's prefix and unit."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Display name in the store; not used for paths."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9][0-9.]*$",
+      "description": "Upstream version, read from the tarball's own dist/<id>-version-<arch>.txt, so it always names the bytes. Dots and digits only: no leading v, no build suffix (that is `build`)."
+    },
+    "build": {
+      "type": "string",
+      "pattern": "^sao-r[0-9]+$",
+      "description": "Package revision of that upstream version. Bumped for every rebuild of the same version and never reused; a new upstream version restarts at sao-r1."
+    },
+    "kind": {
+      "enum": [
+        "files"
+      ],
+      "description": "Omitted by every package that installs a service or a runtime. `files` means the payload is content for other services to serve (phpMyAdmin): there is no runtime, no unit, and the package starts nothing."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One line for the store card."
+    },
+    "homepage": {
+      "type": "string",
+      "pattern": "^https?://\\S+$",
+      "description": "Where the project is documented; the panel renders it as a link, so it has to be a URL."
+    },
+    "requires": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/capability"
+      },
+      "description": "Capabilities another package has to provide before this one is installable (phpMyAdmin: web-server, php83_fpm, mysql). Absent when the package depends on nothing."
+    },
+    "ports": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/port"
+      },
+      "description": "Ports the package exposes on the host (phpMyAdmin's vhost). Only for packages without a `services` entry: a service declares its ports on its unit. The installer probes every declared port with an HTTP request, which is why databases and FTP declare none."
+    },
+    "runtime": {
+      "$ref": "#/$defs/runtime"
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/capability"
+      },
+      "description": "What the store may satisfy a `requires` with. The series is part of the name (php84_fpm), so a requirement for one series is never met by another."
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/service"
+      },
+      "description": "Units the package installs. Empty for a runtime (node24): a site's process is the panel's to start, and a unit that exits immediately would only restart forever. Absent for kind: files."
+    },
+    "install": {
+      "$ref": "#/$defs/install"
+    },
+    "uninstall": {
+      "$ref": "#/$defs/uninstall"
+    }
+  },
+  "$defs": {
+    "capability": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "description": "Store-facing feature name. Hyphenated names are shared features (web-server); underscored ones are series-scoped (php84_fpm)."
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "description": "A TCP port the host has to allow and the installer probes. 0 is left to the validator rather than rejected here so the failure can name the field and explain it: binding 0 asks the kernel for an arbitrary port, and the probe would then never reach the service."
+    },
+    "arch": {
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "description": "Every release builds both; one artefact per arch."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Lowercase hex: the exact form sha256sum prints and the form the panel compares against. Measured from the tarball at release time, never typed."
+    },
+    "unit": {
+      "type": "string",
+      "pattern": "^saopanel-[a-z0-9-]+$",
+      "description": "systemd unit name. The panel owns the saopanel- namespace and derives the unit from the id, so anything outside it would collide with a host unit."
+    },
+    "artefact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "arch",
+        "url",
+        "sha256",
+        "size"
+      ],
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/arch"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?://\\S+\\.tar\\.gz$",
+          "description": "Direct download of the tarball. http is allowed because the install drill serves the file from a local server; a published manifest uses https."
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Byte count from wc -c. 0 is structurally valid but the validator rejects it: a zero-byte tarball is a failed measurement, not a package."
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "ports"
+      ],
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "ports": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/port"
+          },
+          "description": "Ports this unit listens on, probed with HTTP after install. Empty is the normal case for anything that does not speak HTTP."
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "executable"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "systemd"
+          ],
+          "description": "Supervisor the panel generates a unit for. Only systemd exists today; a second value would mean the panel grew another backend."
+        },
+        "user": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_-]*$",
+          "description": "Account the service runs as. Absent means the panel's own account (nginx, OpenResty). root is only accepted where the protocol requires it (pure-ftpd); the static contract check refuses it everywhere else."
+        },
+        "group": {
+          "type": "string",
+          "pattern": "^[a-z_][a-z0-9_-]*$",
+          "description": "Group that owns the socket directory. saopanel-db is how the panel administers a database without a password while www-php stays out."
+        },
+        "executable": {
+          "type": "string",
+          "pattern": "^sbin/[A-Za-z0-9._-]+$",
+          "description": "Path inside the installed prefix. Every package stages its entry point under sbin/, so the manifest never names an absolute host path here."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments the unit starts with. {prefix} is substituted by the panel with the install prefix; leaving it out would hardcode one machine's path into the manifest."
+        },
+        "test_args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments for the config test the panel runs before starting or reloading."
+        },
+        "reload_signal": {
+          "enum": [
+            "HUP",
+            "USR2"
+          ],
+          "description": "Signal a config reload sends. HUP for nginx/OpenResty, USR2 for php-fpm (it re-execs the master). Only the two the packages actually use are listed: adding another is a deliberate change, not a typo that silently never reloads."
+        },
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "description": "Linux capabilities the unit needs (net_bind_service for a web server on 80/443). Separate namespace from the store-facing top-level `capabilities`: these are kernel privileges, not features."
+        },
+        "runtime_directory": {
+          "type": "string",
+          "pattern": "^saopanel/[a-z0-9-]+$",
+          "description": "Directory under the panel's runtime root (/run/saopanel) that the package needs to exist and be writable, e.g. saopanel/php for the shared FPM socket directory. Relative on purpose: the panel decides the root."
+        },
+        "log_dir": {
+          "type": "string",
+          "pattern": "^/opt/saopanel/\\S+$",
+          "description": "Absolute log directory the panel creates and owns. It is a host path, not a prefix-relative one, because logs outlive the installed version."
+        },
+        "data_dir": {
+          "type": "boolean",
+          "description": "true asks the installer for <root>/data/<id> owned by `user`, which is how a database gets a data directory the panel account does not own. false/absent means the package keeps no data of its own."
+        }
+      }
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to",
+        "mode"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Template path inside the installed prefix."
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Rendered path inside the installed prefix. Kept out of the tarball because it differs per install."
+        },
+        "mode": {
+          "type": "string",
+          "pattern": "^0[0-7]{3}$",
+          "description": "File mode, quoted in the template so YAML reads it as a string: an unquoted 0640 is an octal literal in YAML 1.1 and loses the leading zero."
+        },
+        "secrets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Secret name to number of random bytes the panel generates per install (phpMyAdmin's blowfish_secret: 32). The value is generated on the host, never shipped."
+        }
+      }
+    },
+    "install": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "artefacts",
+        "mirrors"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "tarball"
+          ],
+          "description": "The panel never runs a package manager: it downloads one tarball, verifies the checksum and unpacks it."
+        },
+        "artefacts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/artefact"
+          },
+          "description": "One entry per architecture, because a single sha256 cannot describe two different tarballs. The validator requires amd64 and arm64 exactly once; minItems 1 only lets a --allow-partial local drill be structurally valid."
+        },
+        "mirrors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Release directories, not file URLs: the panel appends this host's artefact name, so one entry serves both architectures. Empty for a locally served drill, which is one machine talking to itself."
+        },
+        "render": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/render"
+          },
+          "description": "Files rendered per install from a template in the package."
+        }
+      }
+    },
+    "uninstall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "remove",
+        "keep"
+      ],
+      "properties": {
+        "remove": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Paths deleted on uninstall. {prefix} is the installed app directory, which is always removed."
+        },
+        "keep": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Host state an uninstall must preserve: sites, certificates, generated site config, database data. Never the app prefix (the validator enforces that), because keeping the prefix would make a reinstall silently inherit the old binaries."
+        }
+      }
+    }
+  }
+}

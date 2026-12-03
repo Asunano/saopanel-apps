@@ -46,33 +46,40 @@ fi
 set -o pipefail
 
 VERSION=${NGINX_VERSION:-1.31.9}
-BUILD=${BUILD:-sao-r5}
+BUILD=${BUILD:-sao-r6}
 ARCH=${TARGETARCH:-$(uname -m)}
 SRC="https://nginx.org/download/nginx-${VERSION}.tar.gz"
 # Measured locally with sha256sum on the release tarball (1,388,470 bytes), never
 # copied from a website: this is the only thing between the build and a swapped
 # upstream.
 SRC_SHA256=${SRC_SHA256:-a11c5eeee2e257f4478f0e649f84b0040787d277d2d3e5233952aa6b6dcb80ad}
-ZLIB_VERSION=${ZLIB_VERSION:-1.3.1}
-OPENSSL_VERSION=${OPENSSL_VERSION:-3.3.2}
+ZLIB_VERSION=${ZLIB_VERSION:-1.3.2}
+OPENSSL_VERSION=${OPENSSL_VERSION:-3.5.10}
 
 # Where the two static dependencies come from, and what they must hash to.
 #
-# Both URLs were changed after the first real run of this script failed on them
-# with the network it had:
-#   - zlib used github.com/madler/zlib/releases, which is a redirect to
-#     objects.githubusercontent.com. zlib.net serves the same bytes directly and
-#     is the project's own host, so there is one less redirect between the build
-#     and the source.
-#   - openssl's /source/ directory only holds the current release; 3.3.2 has
-#     moved to /source/old/3.3/, and the old path is served by openssl.org
-#     itself instead of redirecting to a GitHub release asset.
-# The sha256 of openssl is the one published in the release's own .sha256
-# sidecar; zlib's was measured on the tarball from zlib.net.
+# These are compiled into the binary, so a pin that stops moving is a security
+# hole no host update can reach: this package shipped 2024-08's OpenSSL 3.3.2
+# for two years. sao-r6 moves both to what upstream still supports:
+#   - OpenSSL 3.5.10, the newest 3.5 LTS (supported to 2030-04). 3.3 is off
+#     openssl.org's downloads and 4.x is a major jump this nginx configure has
+#     never been built against.
+#   - zlib 1.3.2, the newest 1.3.x. 1.4 exists (2026-11) but is three weeks old
+#     and a behavioural change; that is its own decision, not this rebuild's.
+#
+# zlib.net serves the archive from /fossils because 1.4 is current; the sha256
+# was measured on a downloaded tarball (1,502,830 bytes) and agrees with the
+# digest GitHub reports for github.com/madler/zlib v1.3.2.
+# openssl.org's /source/old/3.5/ path answers 301 to the project's GitHub
+# release asset, which is what curl -L follows; the sha256 is the value in the
+# release's own .sha256 sidecar (identical at /source/ and /source/old/3.5/).
+# The tarball's body could not be re-hashed on this network (openssl.org
+# throttles and resets the 51 MB transfer); the first real build recomputes it,
+# and a wrong pin fails loudly there instead of shipping silently.
 ZLIB_URL=${ZLIB_URL:-https://zlib.net/fossils/zlib-${ZLIB_VERSION}.tar.gz}
-ZLIB_SHA256=${ZLIB_SHA256:-9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23}
-OPENSSL_URL=${OPENSSL_URL:-https://www.openssl.org/source/old/3.3/openssl-${OPENSSL_VERSION}.tar.gz}
-OPENSSL_SHA256=${OPENSSL_SHA256:-2e8a40b01979afe8be0bbfb3de5dc1c6709fedb46d6c89c10da114ab5fc3d281}
+ZLIB_SHA256=${ZLIB_SHA256:-bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16}
+OPENSSL_URL=${OPENSSL_URL:-https://www.openssl.org/source/old/3.5/openssl-${OPENSSL_VERSION}.tar.gz}
+OPENSSL_SHA256=${OPENSSL_SHA256:-809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03}
 
 # Pinned by digest, index digest of alpine:3.20 (the same digest on every
 # registry: it is a hash of the manifest list, not of a tag). CI re-resolves it

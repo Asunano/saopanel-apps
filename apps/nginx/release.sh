@@ -8,7 +8,10 @@
 # the refusals — is apps/lib/release.sh, shared with every other app.
 set -euo pipefail
 
-BUILD=${BUILD:-sao-r5}
+# sao-r6: same nginx version, rebuilt against newer OpenSSL and zlib (the
+# dependencies are compiled into the static binary, so new bytes mean a new
+# build number even when the upstream version is unchanged).
+BUILD=${BUILD:-sao-r6}
 # The version is read from dist/nginx-version-<arch>.txt, which build.sh writes
 # from the binary it just built. APP_VERSION only overrides it, and then
 # build.sh is told which version to compile instead of guessing.

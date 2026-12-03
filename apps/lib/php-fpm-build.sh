@@ -67,9 +67,9 @@ LIB="/usr/lib/php${SERIES}"
 SOCKET="php-fpm${SERIES}.sock"
 EXPECT="${SERIES%?}.${SERIES#?}."
 
-# opcache is a separate package up to 8.4. Alpine 3.23 ships no php85-opcache
-# (checked against the v3.23 community index), so 8.5 is packaged without it and
-# its manifest does not advertise php85_opcache.
+# opcache is a separate package up to 8.4. Alpine ships no php85-opcache on any
+# base checked (3.23, 3.24, 3.25), so 8.5 is packaged without it and its manifest
+# does not advertise php85_opcache.
 case "$SERIES" in
 85) OPCACHE_PKG= ;;
 *) OPCACHE_PKG="php${SERIES}-opcache" ;;

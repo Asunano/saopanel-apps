@@ -154,6 +154,22 @@ jobs:
           chmod +x "apps/${{ inputs.app }}/build.sh" "apps/${{ inputs.app }}/release.sh"
           bash "apps/${{ inputs.app }}/release.sh" --from-existing
 
+      # The manifest has a schema now, and the panel has never been the first
+      # reader of it: validate the shape here, before anything starts depending
+      # on it. ./.github/workflows/schema.yml runs the same validator on every PR.
+      - name: install the manifest tooling
+        run: python3 -m pip install --quiet pyyaml jsonschema
+
+      - name: validate the rendered manifest
+        run: sh scripts/validate-manifests.sh dist/apps
+
+      # Everything above proves the bytes. This proves the package installs the
+      # way the panel installs it: prefix, account, config test, service start.
+      # The first real install of a version should not also be the first time
+      # those steps ever ran.
+      - name: install smoke test
+        run: SMOKE_ARCH=amd64 sh scripts/install-smoke.sh --all
+
       # The final judge is the panel's own loader (saopanel/internal/appstore/
       # manifest), and it runs in the panel repo when the manifests are packaged
       # into a release: `make release` refuses a manifest the panel cannot read.
