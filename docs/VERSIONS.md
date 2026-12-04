@@ -114,4 +114,8 @@ than silently smoothed over:
   `build.sh`, which is what the build actually uses.
 * `apps/php85-fpm/build.sh` says in its header that "Alpine 3.23 ships this
   series without php85-opcache". The pin is 3.24; the claim about 3.23 was not
-  re-checked here, and the package still ships without opcache.
+  re-checked here. `sao-r2` did measure what the module list of the built 8.5
+  package contains, and it lists Zend OPcache: 8.5 compiles opcache into the
+  interpreter and there is no separate package to install. What the series
+  therefore lacks is the tuned `opcache.*` ini, not the module. See
+  docs/PHP-EXTENSIONS.md, "The 8.5 opcache question", for what that leaves open.

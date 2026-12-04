@@ -35,6 +35,29 @@ release tree wholesale, and that tree has a `LICENSE` at its top level.
 | `pure-ftpd` | Pure-FTPd 1.0.54 | ISC | no: `sbin`, `rootfs`, `manifest.json` | reproduce the copyright notice and the permission text |
 | `phpmyadmin` | phpMyAdmin 5.2.2 | GPL-2.0-only | **yes**: `payload/LICENSE` (the upstream archive is copied wholesale; only `setup/`, `config.inc.php` and `.git` are removed) | GPLv2: the licence travels with the binary, but section 3 still wants the corresponding source or a written offer, and section 6 forbids extra restrictions. Alpine records its own 5.2.3 package as `GPL-2.0-only AND MIT AND BSD-2-Clause`, so the payload also carries MIT/BSD components; that split was not re-checked for 5.2.2 |
 
+### What the PHP site set adds (sao-r2)
+
+`sao-r2` grew the three PHP packages from the frame to the site set. The `.so`
+files themselves are PHP-3.01 like the rest of PHP, with two exceptions
+(`pecl-igbinary` is BSD-3-Clause, and every `php<series>-pecl-*` package
+records only PHP-3.01). What is new is the libraries and programs that `apk`
+brings in under them, taken from the same pinned base's index:
+
+| component | Alpine licence | obligation that follows |
+| --- | --- | --- |
+| `imagemagick`, `imagemagick-libs`, `imagemagick-jpeg`, `imagemagick-webp` | ImageMagick | the ImageMagick licence requires its notice to accompany the redistribution; it is not inside the tarball, so the materials around it have to carry it |
+| `libjpeg-turbo` | BSD-3-Clause AND IJG AND Zlib | reproduce the IJG notice, which differs from the BSD one |
+| `libwebp`, `libzip`, `libmemcached` | BSD-3-Clause | reproduce the three-clause notice |
+| `libsasl` | BSD-3-Clause-Attribution AND BSD-4-Clause | the attribution clause and the advertising clause are both live |
+| `libpq` | PostgreSQL | retain the copyright and permission notice |
+| `libxslt` | X11 | reproduce the X11 notice |
+| `gettext-libs` | GPL-3.0-or-later AND LGPL-2.1-or-later AND MIT | only the library is shipped (the `gettext` tools package is not installed, and `/usr/bin` is never staged), so the LGPL route applies: the shipped `.so` plus a source offer for it |
+
+None of these are copied with their licence text into `$stage`: the build copies
+`/lib`, `/usr/lib` and the PHP tree, so every row above carries the same "text
+in artefact: no" answer as the rest of the file, and the same duty to reproduce
+the notice in the materials shipped beside the binary.
+
 Three points differ from what is often assumed for these projects, and each
 turns on a version rather than on the project:
 

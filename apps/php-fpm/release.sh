@@ -9,7 +9,7 @@
 # The version is the one the tarball reports (dist/php-fpm-version-<arch>.txt).
 set -euo pipefail
 
-BUILD=${BUILD:-sao-r1}
+BUILD=${BUILD:-sao-r2}
 APP_VERSION_PATTERN='8.3.*'
 APP_VERSION_EXPECT='a PHP 8.3 version'
 

@@ -17,7 +17,7 @@ jobs:
       app: php85-fpm
       verify: |
         for f in ./*-linux-*.tar.gz; do
-          for member in sbin/php-fpm etc/php85/php-fpm.conf rootfs/usr/sbin/php-fpm85 manifest.json; do
+          for member in sbin/php sbin/php-fpm etc/php85/php-fpm.conf etc/php85/ImageMagick/policy.xml rootfs/usr/sbin/php-fpm85 rootfs/usr/bin/php85 manifest.json; do
             tar -tzf "$f" | grep -qx "$member" || { echo "$f has no $member" >&2; exit 1; }
           done
         done

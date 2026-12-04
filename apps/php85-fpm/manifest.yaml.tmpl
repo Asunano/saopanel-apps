@@ -27,8 +27,15 @@ install:
 <artefacts>
   mirrors:
 <mirrors>
-# No php85_opcache: the series ships without it on this base.
-capabilities: [php85_fpm, php85_sqlite, php85_mysqli, php85_pdo_mysql, php85_sodium]
+# One capability per extension a store entry could reasonably require, because
+# that is the only thing `requires` can name: a package that needs Imagick or
+# phpredis has to be able to say so. Extensions every PHP has anyway (ctype,
+# session, tokenizer, openssl, iconv, dom, SimpleXML) are not advertised.
+# No php85_opcache even though `php85 -m` lists Zend OPcache: this series
+# compiles opcache in, but the package carries none of the tuning the others
+# get, and advertising a capability the panel cannot configure is the failure
+# mode this list exists to avoid. See docs/PHP-EXTENSIONS.md.
+capabilities: [php85_fpm, php85_gd, php85_imagick, php85_intl, php85_mbstring, php85_bcmath, php85_exif, php85_zip, php85_curl, php85_sqlite, php85_pdo_sqlite, php85_mysqli, php85_pdo_mysql, php85_pgsql, php85_pdo_pgsql, php85_redis, php85_memcached, php85_apcu, php85_sodium, php85_xmlreader, php85_xmlwriter]
 services:
   - unit: saopanel-php85-fpm
     ports: []

@@ -13,9 +13,9 @@ service itself.
 | `nginx` | service | nginx compiled static (own zlib + OpenSSL) | `saopanel`, `CAP_NET_BIND_SERVICE` |
 | `openresty` | service | OpenResty (nginx + LuaJIT) on an Alpine rootfs | `saopanel`, `CAP_NET_BIND_SERVICE` |
 | `node24` | runtime | Node.js 24 + npm on an Alpine rootfs | `www-node` |
-| `php-fpm` | service | PHP 8.3 FPM on an Alpine rootfs + musl loader wrapper | `www-php` |
+| `php-fpm` | service | PHP 8.3 FPM + CLI on an Alpine rootfs, 54 extensions (see [PHP extensions](docs/PHP-EXTENSIONS.md)) | `www-php` |
 | `php84-fpm` | service | PHP 8.4 FPM, same shape | `www-php` |
-| `php85-fpm` | service | PHP 8.5 FPM, same shape, **no opcache** | `www-php` |
+| `php85-fpm` | service | PHP 8.5 FPM, same shape; opcache is compiled in, not packaged | `www-php` |
 | `mariadb` | service | Alpine rootfs + first-start `install-db` wrapper | `mysql:saopanel-db` |
 | `postgresql` | service | Alpine rootfs + first-start `initdb` wrapper | `postgres:saopanel-db` |
 | `redis` | service | Alpine rootfs + AOF + generated password | `redis:saopanel-db` |
@@ -47,6 +47,20 @@ Two consequences worth knowing:
   `unix:/run/saopanel/php/php-fpm83.sock` and its manifest requires
   `php83_fpm`. Installing phpMyAdmin installs PHP 8.3, whatever other series
   are present.
+
+### PHP extensions
+
+The extension set is fixed at build time: the panel downloads one tarball,
+verifies its checksum and runs what is in it, and never invokes a package
+manager. `sao-r2` therefore ships the set a site actually needs rather than the
+minimum a framework can boot on — XMLReader/XMLWriter (phpspreadsheet, PHPUnit,
+Nextcloud), exif (WordPress image handling), bcmath, PDO SQLite, Phar (so
+`composer.phar` runs), the postgresql and redis/memcached clients this repo
+already packages as services, apcu, imagick with a restrictive policy, and a
+`sbin/php` CLI wrapper beside `sbin/php-fpm`.
+
+Which extension is in which package, what each one is for, and what it takes to
+add another: [docs/PHP-EXTENSIONS.md](docs/PHP-EXTENSIONS.md).
 
 ### Runtime packages and the web server
 
@@ -114,8 +128,9 @@ release script passes its own value into that build rather than relying on the
 default. A release whose tarball name and manifest disagree is refused, not
 published — see `apps/lib/release.sh`.
 
-Current state: nginx `sao-r5`, redis `sao-r2`, and `sao-r1` for php-fpm
-(8.3.37), php84-fpm, php85-fpm, memcached, mariadb, postgresql and phpmyadmin.
+Current state: nginx `sao-r6`, pure-ftpd `sao-r4`, openresty `sao-r3`, and
+`sao-r2` for php-fpm (8.3.37), php84-fpm and php85-fpm. Everything else is
+sao-r1.
 
 ## Base images
 
@@ -231,7 +246,7 @@ tarball is never bytes that were never executed.
     openresty    sbin/openresty conf/nginx.conf conf/mime.types conf/fastcgi_params
                  test.conf rootfs/ manifest.json
     node24       sbin/node sbin/npm sbin/npx rootfs/ manifest.json
-    php*-fpm     sbin/php-fpm rootfs/ etc/php<series>/ manifest.json
+    php*-fpm     sbin/php sbin/php-fpm rootfs/ etc/php<series>/ manifest.json
     mariadb      sbin/mariadb rootfs/ manifest.json
     postgresql   sbin/postgres sbin/psql sbin/pg_dump sbin/pg_restore
                  rootfs/ manifest.json

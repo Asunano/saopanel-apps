@@ -21,7 +21,11 @@ install:
 <artefacts>
   mirrors:
 <mirrors>
-capabilities: [php83_fpm, php83_opcache, php83_sqlite, php83_mysqli, php83_pdo_mysql, php83_sodium]
+# One capability per extension a store entry could reasonably require, because
+# that is the only thing `requires` can name: a package that needs Imagick or
+# phpredis has to be able to say so. Extensions every PHP has anyway (ctype,
+# session, tokenizer, openssl, iconv, dom, SimpleXML) are not advertised.
+capabilities: [php83_fpm, php83_opcache, php83_gd, php83_imagick, php83_intl, php83_mbstring, php83_bcmath, php83_exif, php83_zip, php83_curl, php83_sqlite, php83_pdo_sqlite, php83_mysqli, php83_pdo_mysql, php83_pgsql, php83_pdo_pgsql, php83_redis, php83_memcached, php83_apcu, php83_sodium, php83_xmlreader, php83_xmlwriter]
 services:
   - unit: saopanel-php-fpm
     ports: []

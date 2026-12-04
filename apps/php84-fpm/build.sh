@@ -7,11 +7,14 @@
 # The packaging itself — rootfs, wrapper, php.ini, pool config, config test —
 # lives in apps/lib/php-fpm-build.sh, shared with every other PHP series. This
 # file only says which series and which pinned base.
+#
+# sao-r2 adds the site extension set (docs/PHP-EXTENSIONS.md) to all series at
+# once: same upstream version, different payload, so it is a new build series.
 set -eu
 
 APP_ID=php84-fpm
 PHP_SERIES=84
-BUILD=${BUILD:-sao-r1}
+BUILD=${BUILD:-sao-r2}
 TARGETARCH=${TARGETARCH:-$(uname -m)}
 ALPINE_IMAGE=${ALPINE_IMAGE:-alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf}
 

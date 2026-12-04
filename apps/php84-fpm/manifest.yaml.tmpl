@@ -31,7 +31,11 @@ install:
 # The series name is part of every capability: a site or an app that needs 8.4
 # must not be satisfied by 8.5, and phpMyAdmin (which needs 8.3) must not be
 # satisfied by this package.
-capabilities: [php84_fpm, php84_opcache, php84_sqlite, php84_mysqli, php84_pdo_mysql, php84_sodium]
+# One capability per extension a store entry could reasonably require, because
+# that is the only thing `requires` can name: a package that needs Imagick or
+# phpredis has to be able to say so. Extensions every PHP has anyway (ctype,
+# session, tokenizer, openssl, iconv, dom, SimpleXML) are not advertised.
+capabilities: [php84_fpm, php84_opcache, php84_gd, php84_imagick, php84_intl, php84_mbstring, php84_bcmath, php84_exif, php84_zip, php84_curl, php84_sqlite, php84_pdo_sqlite, php84_mysqli, php84_pdo_mysql, php84_pgsql, php84_pdo_pgsql, php84_redis, php84_memcached, php84_apcu, php84_sodium, php84_xmlreader, php84_xmlwriter]
 services:
   - unit: saopanel-php84-fpm
     ports: []
